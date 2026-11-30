@@ -130,18 +130,30 @@ class DynaOverlayService : Service() {
 
     // Actively mirror system microphone mute changes while a real VoIP/WhatsApp call is active
     serviceScope.launch {
-      container.activityRepository.currentActivity.collectLatest { activity ->
-        if (activity.type == ActivityType.CALL && !activity.isTestSimulation) {
-          val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-          while (true) {
-            if (audioManager != null) {
-              val isMuted = runCatching { audioManager.isMicrophoneMute }.getOrDefault(false)
-              container.activityRepository.syncCallMuteFromSystem(isMuted)
+      combine(
+          container.activityRepository.currentActivity,
+          container.activityRepository.isDeviceLocked,
+          container.settingsRepository.settings,
+          container.activityRepository.isSystemPowerSaveMode,
+          container.activityRepository.batteryState,
+        ) { activity, locked, settings, sysPowerSave, battery ->
+          val activeCall = activity.type == ActivityType.CALL && !activity.isTestSimulation
+          val powerSaveActive = settings.isPowerSavingEffective(sysPowerSave, battery)
+          Triple(activeCall, locked, powerSaveActive)
+        }
+        .collectLatest { (activeCall, locked, powerSaveActive) ->
+          if (activeCall && !locked) {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val pollIntervalMs = if (powerSaveActive) 2_500L else 900L
+            while (true) {
+              if (audioManager != null) {
+                val isMuted = runCatching { audioManager.isMicrophoneMute }.getOrDefault(false)
+                container.activityRepository.syncCallMuteFromSystem(isMuted)
+              }
+              delay(pollIntervalMs)
             }
-            delay(900L)
           }
         }
-      }
     }
 
     // Auto-finish notifications directly back to Idle unless user is actively replying;
@@ -165,10 +177,19 @@ class DynaOverlayService : Service() {
               isReplying = isReplying,
               expanded = expanded,
               interactionTick = 0L,
+              powerSaveActive = false,
             )
           },
           container.activityRepository.interactionTick,
-        ) { obs, tick -> obs.copy(interactionTick = tick) }
+          container.settingsRepository.settings,
+          container.activityRepository.isSystemPowerSaveMode,
+          container.activityRepository.batteryState,
+        ) { obs, tick, settings, sysPowerSave, battery ->
+          obs.copy(
+            interactionTick = tick,
+            powerSaveActive = settings.isPowerSavingEffective(sysPowerSave, battery),
+          )
+        }
         .collectLatest { obs ->
           autoCollapseJob?.cancel()
           autoDimJob?.cancel()
@@ -189,15 +210,21 @@ class DynaOverlayService : Service() {
               }
           }
 
+          val effectiveAutoDimEnabled = obs.autoDimEnabled || obs.powerSaveActive
+          val effectiveAutoDimDelay =
+            if (obs.powerSaveActive) obs.autoDimDelaySeconds.coerceIn(2, 3)
+            else obs.autoDimDelaySeconds.coerceIn(2, 30)
+
           if (
-            obs.autoDimEnabled &&
+            effectiveAutoDimEnabled &&
               obs.activityType == ActivityType.IDLE &&
               !obs.expanded &&
-              !container.activityRepository.isIslandHidden.value
+              !container.activityRepository.isIslandHidden.value &&
+              !container.activityRepository.isDeviceLocked.value
           ) {
             autoDimJob =
               launch {
-                delay(obs.autoDimDelaySeconds.coerceIn(2, 30) * 1000L)
+                delay(effectiveAutoDimDelay * 1000L)
                 container.activityRepository.setDimmed(true)
               }
           }
@@ -222,6 +249,7 @@ class DynaOverlayService : Service() {
       if (assumeUnlocked) !isInteractive
       else !isInteractive || keyguard?.isKeyguardLocked == true
     container.activityRepository.setDeviceLocked(isLocked)
+    container.activityRepository.setSystemPowerSaveMode(powerManager?.isPowerSaveMode == true)
     container.activityRepository.setLandscape(
       resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     )
@@ -251,6 +279,10 @@ class DynaOverlayService : Service() {
                 container.weatherAndPrayerProvider.refreshSchedule()
               }
             }
+            PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+              val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+              container.activityRepository.setSystemPowerSaveMode(powerManager?.isPowerSaveMode == true)
+            }
             AudioManager.ACTION_MICROPHONE_MUTE_CHANGED -> {
               val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
               if (audioManager != null) {
@@ -267,6 +299,7 @@ class DynaOverlayService : Service() {
         addAction(Intent.ACTION_SCREEN_OFF)
         addAction(Intent.ACTION_USER_PRESENT)
         addAction(Intent.ACTION_DREAMING_STOPPED)
+        addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
           addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
         }
@@ -286,6 +319,7 @@ class DynaOverlayService : Service() {
     val isReplying: Boolean,
     val expanded: Boolean,
     val interactionTick: Long,
+    val powerSaveActive: Boolean,
   )
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

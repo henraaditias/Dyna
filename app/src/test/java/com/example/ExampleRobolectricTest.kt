@@ -48,6 +48,7 @@ import com.example.domain.model.ShortcutAppItem
 import android.os.BatteryManager
 import com.example.domain.model.BatteryPluggedMode
 import com.example.domain.model.UserSettings
+import com.example.domain.model.withPowerSaverApplied
 import com.example.platform.battery.BatteryMonitor
 import com.example.platform.notifications.NotificationReplyManager
 import com.example.ui.components.DynaIslandPill
@@ -881,6 +882,7 @@ class ExampleRobolectricTest {
           onSetLanguage = { selectedLang = it },
           onSetDashboardThemeMode = { selectedTheme = it },
           onSetOverlayEnabled = {},
+          onSetBatterySaverMode = {},
           onSetCalendarEnabled = {},
           onSetWeatherEnabled = {},
           onSetShortcutsEnabled = {},
@@ -1493,4 +1495,151 @@ class ExampleRobolectricTest {
       val afterReset = settingsRepo.settings.first()
       assertEquals(AppNotificationMode.COMPACT_SIDE, afterReset.notificationModeFor("com.whatsapp"))
     }
+
+  @Test
+  fun `side notification badge matches idle height as a perfect circle with app logo only`() {
+    val logoBitmap = android.graphics.Bitmap.createBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888)
+    val idleWithNotifBadge =
+      ActivityState.Idle.copy(
+        secondaryBadge =
+          com.example.domain.model.SecondaryActivityBadge(
+            type = ActivityType.NOTIFICATION,
+            label = "WhatsApp",
+            packageName = "com.whatsapp",
+          )
+      )
+
+    composeTestRule.setContent {
+      DynaTheme {
+        DynaIslandPill(
+          activity = idleWithNotifBadge,
+          appearance = IslandAppearance(heightDp = 48f, animationEnabled = false),
+          isExpanded = false,
+          showNotificationPreview = true,
+          appIconProvider = { pkg -> if (pkg == "com.whatsapp") logoBitmap else null },
+          onClick = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    val pillBounds = composeTestRule.onNodeWithTag("dyna_island_pill").fetchSemanticsNode().boundsInRoot
+    val badgeNode = composeTestRule.onNodeWithTag("dyna_secondary_badge").assertIsDisplayed()
+    val badgeBounds = badgeNode.fetchSemanticsNode().boundsInRoot
+    val density = ApplicationProvider.getApplicationContext<Context>().resources.displayMetrics.density
+
+    val pillHeightDp = (pillBounds.bottom - pillBounds.top) / density
+    val badgeWidthDp = (badgeBounds.right - badgeBounds.left) / density
+    val badgeHeightDp = (badgeBounds.bottom - badgeBounds.top) / density
+
+    assertEquals(48f, pillHeightDp, 1.5f)
+    assertEquals(48f, badgeWidthDp, 1.5f)
+    assertEquals(48f, badgeHeightDp, 1.5f)
+    assertEquals(badgeWidthDp, badgeHeightDp, 0.5f)
+    composeTestRule.onNodeWithTag("dyna_secondary_badge_logo", useUnmergedTree = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun `battery saver evaluates auto manual and charging thresholds and persists mode`() =
+    runTest {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val settingsRepo = com.example.data.settings.DataStoreSettingsRepository(context)
+      settingsRepo.resetAllSettings()
+
+      val defaultSettings = settingsRepo.settings.first()
+      assertEquals(
+        com.example.domain.model.BatterySaverMode.AUTO,
+        defaultSettings.batterySaverMode,
+      )
+      assertFalse(
+        defaultSettings.isPowerSavingEffective(
+          systemPowerSaveMode = false,
+          battery = BatterySnapshot(levelPercent = 60, isCharging = false),
+        )
+      )
+      assertTrue(
+        defaultSettings.isPowerSavingEffective(
+          systemPowerSaveMode = true,
+          battery = BatterySnapshot(levelPercent = 85, isCharging = false),
+        )
+      )
+      assertTrue(
+        defaultSettings.isPowerSavingEffective(
+          systemPowerSaveMode = false,
+          battery = BatterySnapshot(levelPercent = 18, isCharging = false),
+        )
+      )
+      assertFalse(
+        defaultSettings.isPowerSavingEffective(
+          systemPowerSaveMode = false,
+          battery = BatterySnapshot(levelPercent = 15, isCharging = true),
+        )
+      )
+
+      val powerSavedAppearance = IslandAppearance().withPowerSaverApplied(true)
+      assertFalse(powerSavedAppearance.animationEnabled)
+      assertTrue(powerSavedAppearance.autoDimEnabled)
+      assertTrue(powerSavedAppearance.autoDimDelaySeconds <= 3)
+
+      settingsRepo.setBatterySaverMode(com.example.domain.model.BatterySaverMode.ALWAYS_ON)
+      assertEquals(
+        com.example.domain.model.BatterySaverMode.ALWAYS_ON,
+        settingsRepo.settings.first().batterySaverMode,
+      )
+
+      settingsRepo.setBatterySaverMode(com.example.domain.model.BatterySaverMode.OFF)
+      val offSettings = settingsRepo.settings.first()
+      assertFalse(
+        offSettings.isPowerSavingEffective(
+          systemPowerSaveMode = true,
+          battery = BatterySnapshot(levelPercent = 10, isCharging = false),
+        )
+      )
+    }
+
+  @Test
+  fun `pengaturan screen displays version 1_1 and allows selecting battery saver mode`() {
+    var selectedMode: com.example.domain.model.BatterySaverMode? = null
+    composeTestRule.setContent {
+      DynaTheme {
+        com.example.ui.screens.PengaturanScreen(
+          uiState =
+            com.example.ui.viewmodel.DynaUiState(
+              settings =
+                UserSettings(
+                  batterySaverMode = com.example.domain.model.BatterySaverMode.AUTO
+                ),
+              isBatterySaverActive = true,
+            ),
+          onRefreshPermissions = {},
+          onSetLanguage = {},
+          onSetDashboardThemeMode = {},
+          onSetOverlayEnabled = {},
+          onSetBatterySaverMode = { selectedMode = it },
+          onSetCalendarEnabled = {},
+          onSetWeatherEnabled = {},
+          onSetShortcutsEnabled = {},
+          onSetNotificationActivityEnabled = {},
+          onSetShowNotificationPreview = {},
+          onSetMediaActivityEnabled = {},
+          onSetCallActivityEnabled = {},
+          onSetBatteryActivityEnabled = {},
+          onSetTimerActivityEnabled = {},
+          onSetStopwatchEnabled = {},
+          onSetPrayerAlarmEnabled = {},
+          onSetHideTopDotEnabled = {},
+          onSearchCities = {},
+          onClearCitySearch = {},
+          onSelectCity = { _, _, _ -> },
+          onUseCurrentGpsLocation = {},
+          onResetAllSettings = {},
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithText("Dyna Versi 1.1 Monokrom").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Hemat Daya Aktif").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_battery_saver_on").performScrollTo().performClick()
+    assertEquals(com.example.domain.model.BatterySaverMode.ALWAYS_ON, selectedMode)
+  }
 }

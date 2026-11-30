@@ -296,6 +296,7 @@ fun DynaApp(
                         onSetLanguage = viewModel::setLanguage,
                         onSetDashboardThemeMode = viewModel::setDashboardThemeMode,
                         onSetOverlayEnabled = viewModel::setOverlayEnabled,
+                        onSetBatterySaverMode = viewModel::setBatterySaverMode,
                         onSetCalendarEnabled = viewModel::setCalendarEnabled,
                         onSetWeatherEnabled = viewModel::setWeatherEnabled,
                         onSetShortcutsEnabled = viewModel::setShortcutsEnabled,

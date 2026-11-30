@@ -125,15 +125,35 @@ data class IslandAppearance(
     }
 }
 
+enum class BatterySaverMode {
+  OFF,
+  AUTO,
+  ALWAYS_ON,
+}
+
 enum class AppNotificationMode {
   COMPACT_SIDE,
   FULL_SCREEN,
 }
 
+fun IslandAppearance.withPowerSaverApplied(powerSaveActive: Boolean): IslandAppearance =
+  if (!powerSaveActive) {
+    this
+  } else {
+    copy(
+      animationEnabled = false,
+      autoDimEnabled = true,
+      autoDimDelaySeconds = autoDimDelaySeconds.coerceAtMost(3),
+      dimmedOpacity = dimmedOpacity.coerceAtMost(0.35f),
+      notificationOpacity = notificationOpacity.coerceAtMost(0.92f),
+    )
+  }
+
 data class UserSettings(
   val isOverlayEnabled: Boolean = false,
   val dashboardThemeMode: DashboardThemeMode = DashboardThemeMode.DARK,
   val language: AppLanguage = AppLanguage.ID,
+  val batterySaverMode: BatterySaverMode = BatterySaverMode.AUTO,
   val appearance: IslandAppearance = IslandAppearance(),
   val calendarEnabled: Boolean = true,
   val weatherEnabled: Boolean = true,
@@ -164,6 +184,17 @@ data class UserSettings(
   val cachedWeatherIsDay: Boolean = true,
   val cachedWeatherUpdatedAtMs: Long = 0L,
 ) {
+  fun isPowerSavingEffective(
+    systemPowerSaveMode: Boolean,
+    battery: BatterySnapshot,
+  ): Boolean =
+    when (batterySaverMode) {
+      BatterySaverMode.OFF -> false
+      BatterySaverMode.ALWAYS_ON -> true
+      BatterySaverMode.AUTO ->
+        systemPowerSaveMode || (!battery.isCharging && battery.levelPercent <= AUTO_POWER_SAVE_BATTERY_THRESHOLD)
+    }
+
   fun notificationModeFor(packageName: String?): AppNotificationMode =
     if (packageName.isNullOrBlank()) AppNotificationMode.COMPACT_SIDE
     else appNotificationModes[packageName] ?: AppNotificationMode.COMPACT_SIDE
@@ -203,6 +234,7 @@ data class UserSettings(
   companion object {
     const val SHORTCUT_SLOT_COUNT = 8
     const val MAX_GRID_SHORTCUTS = 16
+    const val AUTO_POWER_SAVE_BATTERY_THRESHOLD = 20
   }
 }
 

@@ -59,29 +59,38 @@ fun DynamicIslandFace(
     }
   }
 
-  val infinite = rememberInfiniteTransition(label = "face_idle_micro")
-  val breathScale by
-    infinite.animateFloat(
-      initialValue = 1f,
-      targetValue = if (animationEnabled) 1.045f else 1f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = 2_400, easing = FastOutSlowInEasing),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "breath",
-    )
-  val gazeOffsetFactor by
-    infinite.animateFloat(
-      initialValue = -0.03f,
-      targetValue = if (animationEnabled) 0.03f else 0f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = 4_200, easing = FastOutSlowInEasing),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "gaze",
-    )
+  val breathScale: Float
+  val gazeOffsetFactor: Float
+  if (animationEnabled) {
+    val infinite = rememberInfiniteTransition(label = "face_idle_micro")
+    val animBreath by
+      infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.045f,
+        animationSpec =
+          infiniteRepeatable(
+            animation = tween(durationMillis = 2_400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+          ),
+        label = "breath",
+      )
+    val animGaze by
+      infinite.animateFloat(
+        initialValue = -0.03f,
+        targetValue = 0.03f,
+        animationSpec =
+          infiniteRepeatable(
+            animation = tween(durationMillis = 4_200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+          ),
+        label = "gaze",
+      )
+    breathScale = animBreath
+    gazeOffsetFactor = animGaze
+  } else {
+    breathScale = 1f
+    gazeOffsetFactor = 0f
+  }
 
   val springSpec =
     if (animationEnabled) {

@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppNotificationMode
+import com.example.domain.model.BatterySaverMode
 import com.example.domain.model.DashboardThemeMode
 import com.example.domain.model.ExpressionState
 import com.example.domain.model.IdleDisplayMode
@@ -38,6 +39,7 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
     val OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled")
     val DASHBOARD_THEME = stringPreferencesKey("dashboard_theme_mode")
     val APP_LANGUAGE = stringPreferencesKey("app_language")
+    val BATTERY_SAVER_MODE = stringPreferencesKey("battery_saver_mode")
 
     val WIDTH_DP = floatPreferencesKey("width_dp")
     val HEIGHT_DP = floatPreferencesKey("height_dp")
@@ -118,6 +120,11 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
           AppLanguage.entries.firstOrNull { it.name == raw }
         } ?: defaults.language
 
+      val batterySaverMode =
+        prefs[Keys.BATTERY_SAVER_MODE]?.let { raw ->
+          BatterySaverMode.entries.firstOrNull { it.name == raw }
+        } ?: defaults.batterySaverMode
+
       val pinned =
         prefs[Keys.PINNED_SHORTCUTS]
           ?.split("|")
@@ -131,6 +138,7 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
         isOverlayEnabled = prefs[Keys.OVERLAY_ENABLED] ?: defaults.isOverlayEnabled,
         dashboardThemeMode = themeMode,
         language = language,
+        batterySaverMode = batterySaverMode,
         appearance = readAppearance(prefs, defaultApp, defaultCustom),
         calendarEnabled = prefs[Keys.CALENDAR_ENABLED] ?: defaults.calendarEnabled,
         weatherEnabled = prefs[Keys.WEATHER_ENABLED] ?: defaults.weatherEnabled,
@@ -259,6 +267,10 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
 
   override suspend fun setLanguage(language: AppLanguage) {
     context.dynaDataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
+  }
+
+  override suspend fun setBatterySaverMode(mode: BatterySaverMode) {
+    context.dynaDataStore.edit { it[Keys.BATTERY_SAVER_MODE] = mode.name }
   }
 
   override suspend fun updateAppearance(transform: (IslandAppearance) -> IslandAppearance) {

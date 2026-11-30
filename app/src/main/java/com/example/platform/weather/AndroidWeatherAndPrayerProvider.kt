@@ -1,9 +1,11 @@
 package com.example.platform.weather
 
+import com.example.domain.model.BatterySnapshot
 import com.example.domain.model.CitySearchResult
 import com.example.domain.model.PrayerSchedule
 import com.example.domain.model.WeatherSnapshot
 import com.example.domain.prayer.PrayerTimeCalculator
+import com.example.domain.repository.ActivityRepository
 import com.example.domain.repository.SettingsRepository
 import com.example.domain.repository.WeatherAndPrayerProvider
 import com.example.platform.location.CoarseLocationHelper
@@ -22,6 +24,7 @@ class AndroidWeatherAndPrayerProvider(
   private val weatherClient: OpenMeteoWeatherClient,
   private val locationHelper: CoarseLocationHelper,
   private val prayerAlarmScheduler: PrayerAlarmScheduler,
+  private val activityRepository: ActivityRepository? = null,
 ) : WeatherAndPrayerProvider {
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -94,13 +97,19 @@ class AndroidWeatherAndPrayerProvider(
 
   override suspend fun refreshWeather(force: Boolean) {
     val settings = settingsRepository.settings.first()
+    val powerSaveActive =
+      settings.isPowerSavingEffective(
+        systemPowerSaveMode = activityRepository?.isSystemPowerSaveMode?.value == true,
+        battery = activityRepository?.batteryState?.value ?: BatterySnapshot(),
+      )
     var targetCity = settings.cityName
     var targetLat = settings.cityLatitude
     var targetLon = settings.cityLongitude
 
     val current = _weather.value
     val cacheAgeMs = System.currentTimeMillis() - current.updatedAtMs
-    if (!force && current.temperatureC != null && cacheAgeMs < 15 * 60_000L) {
+    val ttlMs = if (powerSaveActive) 60 * 60_000L else 15 * 60_000L
+    if (!force && current.temperatureC != null && cacheAgeMs < ttlMs) {
       return
     }
 
@@ -113,7 +122,7 @@ class AndroidWeatherAndPrayerProvider(
         errorMessage = null,
       )
 
-    if (settings.useGpsLocation && locationHelper.hasPermission()) {
+    if (settings.useGpsLocation && (!powerSaveActive || force) && locationHelper.hasPermission()) {
       locationHelper.getCurrentCoarseLocation()?.let { loc ->
         targetCity = loc.cityName
         targetLat = loc.latitude

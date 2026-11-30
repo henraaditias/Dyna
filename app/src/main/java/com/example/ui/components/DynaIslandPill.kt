@@ -3,14 +3,9 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -67,7 +62,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -383,41 +377,7 @@ fun DynaIslandPill(
             ),
         shape = RoundedCornerShape(animRadius),
         color = bgColor,
-        border =
-          BorderStroke(
-            width =
-              if (activity.type == ActivityType.NOTIFICATION) {
-                1.dp + (1.2.dp * rememberInfiniteTransition(label = "notification_glow").animateFloat(
-                  initialValue = 0f,
-                  targetValue = 1f,
-                  animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 900, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse,
-                  ),
-                  label = "glow_w",
-                ).value)
-              } else {
-                1.dp
-              },
-            color =
-              if (activity.type == ActivityType.NOTIFICATION) {
-                lerp(
-                  borderColor,
-                  accentColor,
-                  rememberInfiniteTransition(label = "notification_glow_c").animateFloat(
-                    initialValue = 0f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                      animation = tween(durationMillis = 900, easing = LinearEasing),
-                      repeatMode = RepeatMode.Reverse,
-                    ),
-                    label = "glow_c",
-                  ).value
-                )
-              } else {
-                borderColor
-              },
-          ),
+        border = BorderStroke(1.dp, borderColor),
       ) {
         AnimatedContent(
           targetState = Triple(isCardExpanded, isIdleMenuDockOpen, activity to quickMenuCategory),
@@ -629,47 +589,33 @@ fun DynaIslandPill(
               null
             }
           }
+        val badgeDiameterDp = appearance.heightDp.coerceIn(30f, 54f)
+        val logoSizeDp = (badgeDiameterDp * 0.60f).coerceIn(18f, 32f)
+        val iconSizeDp = (badgeDiameterDp * 0.44f).coerceIn(14f, 22f)
         Surface(
           modifier =
-            Modifier.height(appearance.heightDp.coerceIn(30f, 44f).dp)
+            Modifier.size(badgeDiameterDp.dp)
               .clip(CircleShape)
               .clickable { onSwapSecondaryActivity(badge.type) }
               .testTag("dyna_secondary_badge"),
           shape = CircleShape,
           color = bgColor,
-          border =
-            BorderStroke(
-              1.dp,
-              if (badge.type == ActivityType.NOTIFICATION) accentColor.copy(alpha = 0.55f)
-              else borderColor,
-            ),
+          border = BorderStroke(1.dp, borderColor),
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-          ) {
+          Box(contentAlignment = Alignment.Center) {
             if (badgeAppIcon != null) {
               Image(
                 bitmap = badgeAppIcon.asImageBitmap(),
                 contentDescription = badge.label,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(16.dp).clip(CircleShape),
+                modifier = Modifier.size(logoSizeDp.dp).clip(CircleShape).testTag("dyna_secondary_badge_logo"),
               )
             } else {
               Icon(
                 imageVector = badgeIcon,
                 contentDescription = badge.label,
-                tint = if (badge.type == ActivityType.NOTIFICATION) accentColor else fgColor,
-                modifier = Modifier.size(14.dp),
-              )
-            }
-            if (badge.type == ActivityType.NOTIFICATION) {
-              Box(
-                modifier =
-                  Modifier.size(5.dp)
-                    .clip(CircleShape)
-                    .background(accentColor)
+                tint = fgColor,
+                modifier = Modifier.size(iconSizeDp.dp).testTag("dyna_secondary_badge_icon"),
               )
             }
           }

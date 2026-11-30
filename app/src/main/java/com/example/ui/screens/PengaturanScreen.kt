@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.AppLanguage
+import com.example.domain.model.BatterySaverMode
 import com.example.domain.model.CitySearchResult
 import com.example.domain.model.DashboardThemeMode
 import com.example.ui.components.BentoCard
@@ -81,6 +82,7 @@ fun PengaturanScreen(
   onSetLanguage: (AppLanguage) -> Unit,
   onSetDashboardThemeMode: (DashboardThemeMode) -> Unit,
   onSetOverlayEnabled: (Boolean) -> Unit,
+  onSetBatterySaverMode: (BatterySaverMode) -> Unit,
   onSetCalendarEnabled: (Boolean) -> Unit,
   onSetWeatherEnabled: (Boolean) -> Unit,
   onSetShortcutsEnabled: (Boolean) -> Unit,
@@ -316,6 +318,62 @@ fun PengaturanScreen(
           testTag = "settings_overlay_switch",
         )
       }
+
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = strings.settingsBatterySaverLabel,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            color = tokens.textPrimary,
+          )
+          if (uiState.isBatterySaverActive) {
+            DynaStatusBadge(
+              text = strings.settingsBatterySaverActiveBadge,
+              dotColor = tokens.statusActive,
+              borderColor = tokens.statusActive.copy(alpha = 0.45f),
+            )
+          }
+        }
+        Text(
+          text = strings.settingsBatterySaverDesc,
+          style = MaterialTheme.typography.bodySmall,
+          color = tokens.textSecondary,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          SegmentedPillChip(
+            label = strings.settingsBatterySaverOff,
+            selected = settings.batterySaverMode == BatterySaverMode.OFF,
+            onClick = { onSetBatterySaverMode(BatterySaverMode.OFF) },
+            testTag = "settings_battery_saver_off",
+            modifier = Modifier.weight(1f),
+          )
+          SegmentedPillChip(
+            label = strings.settingsBatterySaverAuto,
+            selected = settings.batterySaverMode == BatterySaverMode.AUTO,
+            onClick = { onSetBatterySaverMode(BatterySaverMode.AUTO) },
+            testTag = "settings_battery_saver_auto",
+            modifier = Modifier.weight(1f),
+          )
+          SegmentedPillChip(
+            label = strings.settingsBatterySaverOn,
+            selected = settings.batterySaverMode == BatterySaverMode.ALWAYS_ON,
+            onClick = { onSetBatterySaverMode(BatterySaverMode.ALWAYS_ON) },
+            testTag = "settings_battery_saver_on",
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+      HorizontalDivider(color = tokens.borderHairline)
 
       Row(
         modifier =
@@ -602,11 +660,13 @@ private fun SegmentedPillChip(
   selected: Boolean,
   onClick: () -> Unit,
   testTag: String,
+  modifier: Modifier = Modifier,
 ) {
   val tokens = LocalDynaTokens.current
   Surface(
     modifier =
-      Modifier.heightIn(min = 48.dp)
+      modifier
+        .heightIn(min = 48.dp)
         .clip(RoundedCornerShape(tokens.radiusSm))
         .clickable(onClick = onClick)
         .testTag(testTag),
@@ -622,6 +682,8 @@ private fun SegmentedPillChip(
         text = label,
         style = DynaMonoTypography.LabelMono,
         color = if (selected) tokens.onAccentPrimary else tokens.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
   }

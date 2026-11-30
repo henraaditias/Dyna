@@ -69,6 +69,7 @@ import com.example.domain.model.IslandThemeColors
 import com.example.domain.model.IslandThemePreset
 import com.example.domain.model.QuickMenuCategory
 import com.example.domain.model.ShortcutAppItem
+import com.example.domain.model.withPowerSaverApplied
 import com.example.ui.components.BentoCard
 import com.example.ui.components.DynaIslandPill
 import com.example.ui.components.DynaSecondaryButton
@@ -199,7 +200,7 @@ fun GayaScreen(
           ) {
             DynaIslandPill(
               activity = uiState.activity,
-              appearance = appearance,
+              appearance = appearance.withPowerSaverApplied(uiState.isBatterySaverActive),
               isExpanded = uiState.isOverlayExpanded,
               showNotificationPreview = uiState.settings.showNotificationPreview,
               isReplying = uiState.isReplying,

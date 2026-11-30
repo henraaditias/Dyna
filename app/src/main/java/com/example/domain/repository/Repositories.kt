@@ -4,6 +4,7 @@ import com.example.domain.model.ActivityState
 import com.example.domain.model.ActivityType
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppNotificationMode
+import com.example.domain.model.BatterySaverMode
 import com.example.domain.model.BatterySnapshot
 import com.example.domain.model.CallSnapshot
 import com.example.domain.model.DashboardThemeMode
@@ -31,6 +32,8 @@ interface SettingsRepository {
   suspend fun setDashboardThemeMode(mode: DashboardThemeMode)
 
   suspend fun setLanguage(language: AppLanguage)
+
+  suspend fun setBatterySaverMode(mode: BatterySaverMode)
 
   suspend fun updateAppearance(transform: (IslandAppearance) -> IslandAppearance)
 
@@ -107,6 +110,7 @@ interface ActivityRepository {
   val isLandscape: StateFlow<Boolean>
   val transientExpression: StateFlow<ExpressionState?>
   val batteryState: StateFlow<BatterySnapshot>
+  val isSystemPowerSaveMode: StateFlow<Boolean>
   val interactionTick: StateFlow<Long>
 
   fun notifyInteraction()
@@ -130,6 +134,8 @@ interface ActivityRepository {
   fun setDeviceLocked(locked: Boolean)
 
   fun setLandscape(landscape: Boolean)
+
+  fun setSystemPowerSaveMode(enabled: Boolean)
 
   fun triggerTransientExpression(expression: ExpressionState, durationMs: Long = 2200L)
 

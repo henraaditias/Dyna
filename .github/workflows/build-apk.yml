@@ -1,4 +1,4 @@
-name: Build Dyna APK
+name: Build Dyna v1.1 Release APK
 
 on:
   workflow_dispatch:
@@ -48,19 +48,22 @@ jobs:
         with:
           gradle-version: ${{ steps.gradle_version.outputs.version }}
 
-      - name: Decode shared debug keystore
+      - name: Decode built-in signing keystore
         shell: bash
         run: |
           if [ -f "debug.keystore.base64" ] && [ ! -f "debug.keystore" ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           fi
 
-      - name: Build debug APK
-        run: gradle assembleDebug
+      - name: Run unit tests
+        run: gradle testDebugUnitTest
 
-      - name: Upload APK
+      - name: Build release APK
+        run: gradle assembleRelease
+
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: Dyna-debug-apk
-          path: "**/build/outputs/apk/debug/*.apk"
+          name: Dyna-v1.1-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error

@@ -60,6 +60,9 @@ class LiveActivityRepository(
   private val _batteryState = MutableStateFlow(BatterySnapshot())
   override val batteryState: StateFlow<BatterySnapshot> = _batteryState.asStateFlow()
 
+  private val _isSystemPowerSaveMode = MutableStateFlow(false)
+  override val isSystemPowerSaveMode: StateFlow<Boolean> = _isSystemPowerSaveMode.asStateFlow()
+
   private val _interactionTick = MutableStateFlow(0L)
   override val interactionTick: StateFlow<Long> = _interactionTick.asStateFlow()
 
@@ -253,6 +256,10 @@ class LiveActivityRepository(
       _isOverlayExpanded.value = false
       _quickMenuCategory.value = QuickMenuCategory.NONE
     }
+  }
+
+  override fun setSystemPowerSaveMode(enabled: Boolean) {
+    _isSystemPowerSaveMode.value = enabled
   }
 
   override fun triggerTransientExpression(expression: ExpressionState, durationMs: Long) {

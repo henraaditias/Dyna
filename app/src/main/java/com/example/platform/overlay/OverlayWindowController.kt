@@ -37,6 +37,7 @@ import com.example.domain.model.ExpressionState
 import com.example.domain.model.IdleTapAction
 import com.example.domain.model.QuickMenuCategory
 import com.example.domain.model.UserSettings
+import com.example.domain.model.withPowerSaverApplied
 import com.example.domain.repository.ActivityRepository
 import com.example.domain.repository.SettingsRepository
 import com.example.domain.repository.WeatherAndPrayerProvider
@@ -171,6 +172,16 @@ class OverlayWindowController(
             val transientExpression by
               activityRepository.transientExpression.collectAsStateWithLifecycle()
             val batteryState by activityRepository.batteryState.collectAsStateWithLifecycle()
+            val isSystemPowerSave by
+              activityRepository.isSystemPowerSaveMode.collectAsStateWithLifecycle()
+            val powerSaveActive =
+              remember(settings.batterySaverMode, isSystemPowerSave, batteryState) {
+                settings.isPowerSavingEffective(isSystemPowerSave, batteryState)
+              }
+            val effectiveAppearance =
+              remember(settings.appearance, powerSaveActive) {
+                settings.appearance.withPowerSaverApplied(powerSaveActive)
+              }
             val weather by weatherAndPrayerProvider.weather.collectAsStateWithLifecycle()
             val prayerSchedule by
               weatherAndPrayerProvider.prayerSchedule.collectAsStateWithLifecycle()
@@ -200,7 +211,7 @@ class OverlayWindowController(
 
             DynaIslandPill(
               activity = activity,
-              appearance = settings.appearance,
+              appearance = effectiveAppearance,
               isExpanded = isExpanded,
               showNotificationPreview = settings.showNotificationPreview,
               isReplying = isReplying,

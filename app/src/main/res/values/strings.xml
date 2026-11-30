@@ -133,5 +133,5 @@
     <string name="pengaturan_install_guide_section">PANDUAN INSTALASI HP</string>
     <string name="pengaturan_install_guide_body">1. Jika muncul peringatan Play Protect, ketuk \"Rincian selengkapnya\" lalu pilih \"Tetap instal\".\n2. Hapus (uninstall) versi lama terlebih dahulu jika instalasi baru gagal karena konflik signature.</string>
     <string name="pengaturan_about_section">DIAGNOSTIK</string>
-    <string name="pengaturan_version_label">Dyna v1.2</string>
+    <string name="pengaturan_version_label">Dyna v1.1</string>
 </resources>

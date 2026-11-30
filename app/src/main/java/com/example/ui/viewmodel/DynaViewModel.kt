@@ -1,7 +1,9 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
+import android.os.PowerManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -9,6 +11,7 @@ import com.example.AppContainer
 import com.example.domain.model.ActivityState
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppNotificationMode
+import com.example.domain.model.BatterySaverMode
 import com.example.domain.model.BatterySnapshot
 import com.example.domain.model.CitySearchResult
 import com.example.domain.model.DashboardThemeMode
@@ -55,6 +58,7 @@ data class DynaUiState(
   val weather: WeatherSnapshot = WeatherSnapshot(),
   val prayerSchedule: PrayerSchedule = PrayerSchedule(),
   val batteryState: BatterySnapshot = BatterySnapshot(),
+  val isBatterySaverActive: Boolean = false,
   val citySearchResults: List<CitySearchResult> = emptyList(),
   val isSearchingCity: Boolean = false,
   val installedApps: List<ShortcutAppItem> = emptyList(),
@@ -64,6 +68,7 @@ private data class LocalFeatureState(
   val weather: WeatherSnapshot,
   val prayerSchedule: PrayerSchedule,
   val batteryState: BatterySnapshot,
+  val isSystemPowerSaveMode: Boolean,
   val citySearchResults: List<CitySearchResult>,
   val isSearchingCity: Boolean,
   val isIslandHidden: Boolean,
@@ -96,14 +101,17 @@ class DynaViewModel(
     combine(
       weatherAndPrayerProvider.weather,
       weatherAndPrayerProvider.prayerSchedule,
-      activityRepository.batteryState,
+      combine(activityRepository.batteryState, activityRepository.isSystemPowerSaveMode) { battery, sysSave ->
+        battery to sysSave
+      },
       combine(citySearchResults, isSearchingCity) { res, searching -> res to searching },
       activityRepository.isIslandHidden,
-    ) { weather, schedule, battery, searchPair, hidden ->
+    ) { weather, schedule, batteryPair, searchPair, hidden ->
       LocalFeatureState(
         weather = weather,
         prayerSchedule = schedule,
-        batteryState = battery,
+        batteryState = batteryPair.first,
+        isSystemPowerSaveMode = batteryPair.second,
         citySearchResults = searchPair.first,
         isSearchingCity = searchPair.second,
         isIslandHidden = hidden,
@@ -150,6 +158,11 @@ class DynaViewModel(
           weather = features.weather,
           prayerSchedule = features.prayerSchedule,
           batteryState = features.batteryState,
+          isBatterySaverActive =
+            base.settings.isPowerSavingEffective(
+              systemPowerSaveMode = features.isSystemPowerSaveMode,
+              battery = features.batteryState,
+            ),
           citySearchResults = features.citySearchResults,
           isSearchingCity = features.isSearchingCity,
           isIslandHidden = features.isIslandHidden,
@@ -167,6 +180,7 @@ class DynaViewModel(
       )
 
   init {
+    syncSystemPowerSaveMode()
     permissionStateProvider.refresh()
     refreshInstalledApps()
     viewModelScope.launch {
@@ -181,7 +195,13 @@ class DynaViewModel(
     }
   }
 
+  private fun syncSystemPowerSaveMode() {
+    val powerManager = application.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    activityRepository.setSystemPowerSaveMode(powerManager?.isPowerSaveMode == true)
+  }
+
   fun refreshPermissions() {
+    syncSystemPowerSaveMode()
     permissionStateProvider.refresh()
     viewModelScope.launch {
       val snapshot = permissionStateProvider.permissions.value
@@ -243,6 +263,10 @@ class DynaViewModel(
 
   fun setLanguage(language: AppLanguage) {
     viewModelScope.launch { settingsRepository.setLanguage(language) }
+  }
+
+  fun setBatterySaverMode(mode: BatterySaverMode) {
+    viewModelScope.launch { settingsRepository.setBatterySaverMode(mode) }
   }
 
   fun setCalendarEnabled(enabled: Boolean) {

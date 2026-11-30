@@ -39,6 +39,7 @@ class AppContainer(val application: Application) {
       weatherClient = openMeteoWeatherClient,
       locationHelper = coarseLocationHelper,
       prayerAlarmScheduler = prayerAlarmScheduler,
+      activityRepository = activityRepository,
     )
   }
   val appShortcutsProvider: AppShortcutsProvider by lazy { AppShortcutsProvider(application) }
