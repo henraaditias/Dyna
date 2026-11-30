@@ -48,18 +48,32 @@ jobs:
         with:
           gradle-version: ${{ steps.gradle_version.outputs.version }}
 
-      - name: Decode built-in signing keystore
+      - name: Prepare signing keystore
         shell: bash
         run: |
-          if [ -f "debug.keystore.base64" ] && [ ! -f "debug.keystore" ]; then
+          if [ -f "debug.keystore.base64" ] && [ ! -s "debug.keystore" ]; then
+            echo "Decoding debug.keystore.base64..."
             base64 -d debug.keystore.base64 > debug.keystore
           fi
+          if [ ! -s "debug.keystore" ]; then
+            echo "Built-in keystore not found; generating standard signing keystore via keytool..."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          ls -lh debug.keystore
 
       - name: Run unit tests
         run: gradle testDebugUnitTest
 
       - name: Build release APK
-        run: gradle assembleRelease
+        run: gradle assembleRelease --no-configuration-cache
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
