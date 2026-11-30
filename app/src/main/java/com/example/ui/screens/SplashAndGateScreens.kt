@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,10 +43,14 @@ fun SplashScreen(
   permissions: PermissionSnapshot,
   onSplashCompleted: (hasRequiredPermissions: Boolean) -> Unit,
   modifier: Modifier = Modifier,
+  onRefreshPermissions: () -> Unit = {},
 ) {
   val tokens = LocalDynaTokens.current
   val strings = LocalDynaStrings.current
   var visible by remember { mutableStateOf(false) }
+  val currentPermissions by rememberUpdatedState(permissions)
+  val currentOnCompleted by rememberUpdatedState(onSplashCompleted)
+  val currentOnRefresh by rememberUpdatedState(onRefreshPermissions)
   val alpha by
     animateFloatAsState(
       targetValue = if (visible) 1f else 0f,
@@ -55,8 +60,12 @@ fun SplashScreen(
 
   LaunchedEffect(Unit) {
     visible = true
+    currentOnRefresh()
     delay(750L)
-    onSplashCompleted(permissions.hasOverlayPermission && permissions.hasNotificationAccess)
+    currentOnRefresh()
+    currentOnCompleted(
+      currentPermissions.hasOverlayPermission && currentPermissions.hasNotificationAccess
+    )
   }
 
   Box(

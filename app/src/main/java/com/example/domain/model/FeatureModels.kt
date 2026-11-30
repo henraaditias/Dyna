@@ -52,10 +52,19 @@ data class PrayerSchedule(
   val countdownLabel: String? = null,
 )
 
+enum class BatteryPluggedMode {
+  NONE,
+  AC,
+  USB,
+  WIRELESS,
+}
+
 data class BatterySnapshot(
   val levelPercent: Int = 100,
   val isCharging: Boolean = false,
+  val isFull: Boolean = false,
   val isLow: Boolean = false,
+  val pluggedMode: BatteryPluggedMode = BatteryPluggedMode.NONE,
   val pluggedTypeLabel: String = "Baterai",
 )
 
@@ -67,6 +76,8 @@ data class MediaSnapshot(
   val isPlaying: Boolean,
   val durationMs: Long = 0L,
   val positionMs: Long = 0L,
+  val positionUpdatedElapsedMs: Long = 0L,
+  val playbackSpeed: Float = 1f,
   val hasPrevious: Boolean = true,
   val hasNext: Boolean = true,
   val albumArt: Bitmap? = null,
@@ -89,15 +100,4 @@ data class CallSnapshot(
 data class ShortcutAppItem(
   val packageName: String,
   val label: String,
-)
-
-data class NotificationHistoryEntry(
-  val id: String,
-  val packageName: String,
-  val appName: String,
-  val title: String,
-  val body: String,
-  val timestampMs: Long,
-  val dayKey: String,
-  val isChat: Boolean = false,
 )

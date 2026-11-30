@@ -67,6 +67,13 @@ import com.example.ui.theme.LocalDynaStrings
 import com.example.ui.theme.LocalDynaTokens
 import com.example.ui.viewmodel.DynaUiState
 
+private data class CompactModuleToggle(
+  val title: String,
+  val checked: Boolean,
+  val onCheckedChange: (Boolean) -> Unit,
+  val testTag: String,
+)
+
 @Composable
 fun PengaturanScreen(
   uiState: DynaUiState,
@@ -118,13 +125,17 @@ fun PengaturanScreen(
   if (showPrivacyDialog) {
     AlertDialog(
       onDismissRequest = { showPrivacyDialog = false },
+      shape = RoundedCornerShape(tokens.radiusLg),
       containerColor = tokens.surfaceCard,
       titleContentColor = tokens.textPrimary,
       textContentColor = tokens.textSecondary,
       title = { Text(text = strings.settingsPrivacyTitle, style = MaterialTheme.typography.titleLarge) },
       text = { Text(text = strings.settingsPrivacyBody, style = MaterialTheme.typography.bodyMedium) },
       confirmButton = {
-        TextButton(onClick = { showPrivacyDialog = false }) {
+        TextButton(
+          onClick = { showPrivacyDialog = false },
+          shape = RoundedCornerShape(tokens.radiusMd),
+        ) {
           Text(strings.closeAction, color = tokens.accentPrimary)
         }
       },
@@ -173,7 +184,7 @@ fun PengaturanScreen(
         .verticalScroll(rememberScrollState())
         .statusBarsPadding()
         .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = tokens.bottomNavClearance),
-    verticalArrangement = Arrangement.spacedBy(24.dp),
+    verticalArrangement = Arrangement.spacedBy(20.dp),
   ) {
     // Clean Monochrome Header
     Row(
@@ -338,129 +349,134 @@ fun PengaturanScreen(
       }
     }
 
-    // Dynamic Island Modules
+    // Compact 2-Column Dynamic Island Modules
     BentoCard(headerLabel = strings.settingsFeaturesSection) {
-      DynaSettingRow(
-        title = strings.settingsCalendarToggle,
-        description = strings.settingsCalendarToggleDesc,
-      ) {
-        DynaSwitch(
-          checked = settings.calendarEnabled,
-          onCheckedChange = onSetCalendarEnabled,
-          testTag = "settings_toggle_calendar",
+      val compactModules =
+        listOf(
+          CompactModuleToggle(
+            title = strings.settingsCalendarToggle,
+            checked = settings.calendarEnabled,
+            onCheckedChange = onSetCalendarEnabled,
+            testTag = "settings_toggle_calendar",
+          ),
+          CompactModuleToggle(
+            title = strings.settingsWeatherToggle,
+            checked = settings.weatherEnabled,
+            onCheckedChange = onSetWeatherEnabled,
+            testTag = "settings_toggle_weather",
+          ),
+          CompactModuleToggle(
+            title = strings.settingsShortcutsToggle,
+            checked = settings.shortcutsEnabled,
+            onCheckedChange = onSetShortcutsEnabled,
+            testTag = "settings_toggle_shortcuts",
+          ),
+          CompactModuleToggle(
+            title = strings.settingsNotifToggle,
+            checked = settings.notificationActivityEnabled,
+            onCheckedChange = onSetNotificationActivityEnabled,
+            testTag = "settings_toggle_notif",
+          ),
+          CompactModuleToggle(
+            title = strings.settingsMediaToggle,
+            checked = settings.mediaActivityEnabled,
+            onCheckedChange = onSetMediaActivityEnabled,
+            testTag = "settings_toggle_media",
+          ),
+          CompactModuleToggle(
+            title = strings.settingsCallToggle,
+            checked = settings.callActivityEnabled,
+            onCheckedChange = onSetCallActivityEnabled,
+            testTag = "settings_toggle_call",
+          ),
+          CompactModuleToggle(
+            title = strings.settingsBatteryToggle,
+            checked = settings.batteryActivityEnabled,
+            onCheckedChange = onSetBatteryActivityEnabled,
+            testTag = "settings_toggle_battery",
+          ),
+          CompactModuleToggle(
+            title = strings.settingsTimerToggle,
+            checked = settings.timerActivityEnabled,
+            onCheckedChange = onSetTimerActivityEnabled,
+            testTag = "settings_toggle_timer",
+          ),
+          CompactModuleToggle(
+            title = strings.settingsStopwatchToggle,
+            checked = settings.stopwatchEnabled,
+            onCheckedChange = onSetStopwatchEnabled,
+            testTag = "settings_toggle_stopwatch",
+          ),
+          CompactModuleToggle(
+            title = strings.settingsPrayerToggle,
+            checked = settings.prayerAlarmEnabled,
+            onCheckedChange = onSetPrayerAlarmEnabled,
+            testTag = "settings_toggle_prayer",
+          ),
+          CompactModuleToggle(
+            title = strings.settingsHideDotToggle,
+            checked = settings.hideTopDotEnabled,
+            onCheckedChange = onSetHideTopDotEnabled,
+            testTag = "settings_toggle_hide_dot",
+          ),
         )
-      }
-      DynaSettingRow(
-        title = strings.settingsWeatherToggle,
-        description = strings.settingsWeatherToggleDesc,
+
+      Column(
+        modifier = Modifier.fillMaxWidth().testTag("settings_compact_modules_grid"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        DynaSwitch(
-          checked = settings.weatherEnabled,
-          onCheckedChange = onSetWeatherEnabled,
-          testTag = "settings_toggle_weather",
-        )
+        compactModules.chunked(2).forEach { rowItems ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            rowItems.forEach { mod ->
+              Surface(
+                modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                shape = RoundedCornerShape(tokens.radiusMd),
+                color = tokens.surfaceRaised,
+                border = BorderStroke(1.dp, tokens.borderHairline),
+              ) {
+                Row(
+                  modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(
+                    text = mod.title,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = tokens.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 4.dp),
+                  )
+                  DynaSwitch(
+                    checked = mod.checked,
+                    onCheckedChange = mod.onCheckedChange,
+                    testTag = mod.testTag,
+                  )
+                }
+              }
+            }
+            if (rowItems.size == 1) {
+              Spacer(modifier = Modifier.weight(1f))
+            }
+          }
+        }
       }
-      DynaSettingRow(
-        title = strings.settingsShortcutsToggle,
-        description = strings.settingsShortcutsToggleDesc,
-      ) {
-        DynaSwitch(
-          checked = settings.shortcutsEnabled,
-          onCheckedChange = onSetShortcutsEnabled,
-          testTag = "settings_toggle_shortcuts",
-        )
-      }
-      DynaSettingRow(
-        title = strings.settingsNotifToggle,
-        description = strings.settingsNotifToggleDesc,
-      ) {
-        DynaSwitch(
-          checked = settings.notificationActivityEnabled,
-          onCheckedChange = onSetNotificationActivityEnabled,
-          testTag = "settings_toggle_notif",
-        )
-      }
+
+      Spacer(modifier = Modifier.height(6.dp))
       DynaSettingRow(
         title = strings.settingsNotifPreviewToggle,
         description = strings.settingsNotifPreviewDesc,
         enabled = settings.notificationActivityEnabled,
+        showDivider = false,
       ) {
         DynaSwitch(
           checked = settings.showNotificationPreview,
           onCheckedChange = onSetShowNotificationPreview,
           enabled = settings.notificationActivityEnabled,
           testTag = "settings_toggle_notif_preview",
-        )
-      }
-      DynaSettingRow(
-        title = strings.settingsMediaToggle,
-        description = strings.settingsMediaToggleDesc,
-      ) {
-        DynaSwitch(
-          checked = settings.mediaActivityEnabled,
-          onCheckedChange = onSetMediaActivityEnabled,
-          testTag = "settings_toggle_media",
-        )
-      }
-      DynaSettingRow(
-        title = strings.settingsCallToggle,
-        description = strings.settingsCallToggleDesc,
-      ) {
-        DynaSwitch(
-          checked = settings.callActivityEnabled,
-          onCheckedChange = onSetCallActivityEnabled,
-          testTag = "settings_toggle_call",
-        )
-      }
-      DynaSettingRow(
-        title = strings.settingsBatteryToggle,
-        description = strings.settingsBatteryToggleDesc,
-      ) {
-        DynaSwitch(
-          checked = settings.batteryActivityEnabled,
-          onCheckedChange = onSetBatteryActivityEnabled,
-          testTag = "settings_toggle_battery",
-        )
-      }
-      DynaSettingRow(
-        title = strings.settingsTimerToggle,
-        description = strings.settingsTimerToggleDesc,
-      ) {
-        DynaSwitch(
-          checked = settings.timerActivityEnabled,
-          onCheckedChange = onSetTimerActivityEnabled,
-          testTag = "settings_toggle_timer",
-        )
-      }
-      DynaSettingRow(
-        title = strings.settingsStopwatchToggle,
-        description = strings.settingsStopwatchToggleDesc,
-      ) {
-        DynaSwitch(
-          checked = settings.stopwatchEnabled,
-          onCheckedChange = onSetStopwatchEnabled,
-          testTag = "settings_toggle_stopwatch",
-        )
-      }
-      DynaSettingRow(
-        title = strings.settingsPrayerToggle,
-        description = strings.settingsPrayerToggleDesc,
-      ) {
-        DynaSwitch(
-          checked = settings.prayerAlarmEnabled,
-          onCheckedChange = onSetPrayerAlarmEnabled,
-          testTag = "settings_toggle_prayer",
-        )
-      }
-      DynaSettingRow(
-        title = strings.settingsHideDotToggle,
-        description = strings.settingsHideDotToggleDesc,
-        showDivider = false,
-      ) {
-        DynaSwitch(
-          checked = settings.hideTopDotEnabled,
-          onCheckedChange = onSetHideTopDotEnabled,
-          testTag = "settings_toggle_hide_dot",
         )
       }
     }
@@ -627,6 +643,7 @@ private fun CityPickerDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
+    shape = RoundedCornerShape(tokens.radiusLg),
     containerColor = tokens.surfaceCard,
     titleContentColor = tokens.textPrimary,
     title = {
@@ -722,7 +739,10 @@ private fun CityPickerDialog(
       }
     },
     confirmButton = {
-      TextButton(onClick = onDismiss) {
+      TextButton(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(tokens.radiusMd),
+      ) {
         Text(strings.closeAction, color = tokens.textSecondary)
       }
     },

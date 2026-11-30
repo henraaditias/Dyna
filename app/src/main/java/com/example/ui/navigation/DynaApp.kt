@@ -1,5 +1,8 @@
 package com.example.ui.navigation
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -30,7 +32,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,7 +49,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -67,6 +72,7 @@ object DynaRoute {
   const val BERANDA = "beranda"
   const val GAYA = "gaya"
   const val PENGATURAN = "pengaturan"
+  internal const val MAIN = "main"
 }
 
 private data class DynaTabItem(
@@ -106,23 +112,26 @@ fun DynaApp(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val navController = rememberNavController()
-  val resolvedStartRoute =
+  val initialTab =
     remember(initialRoute) {
-      if (
-        initialRoute in
-          listOf(
-            DynaRoute.SPLASH,
-            DynaRoute.GATE,
-            DynaRoute.BERANDA,
-            DynaRoute.GAYA,
-            DynaRoute.PENGATURAN,
-          )
-      ) {
+      if (initialRoute in listOf(DynaRoute.BERANDA, DynaRoute.GAYA, DynaRoute.PENGATURAN)) {
         initialRoute!!
       } else {
-        DynaRoute.SPLASH
+        DynaRoute.BERANDA
       }
     }
+  val resolvedStartRoute =
+    remember(initialRoute) {
+      when (initialRoute) {
+        DynaRoute.GATE -> DynaRoute.GATE
+        DynaRoute.BERANDA,
+        DynaRoute.GAYA,
+        DynaRoute.PENGATURAN -> DynaRoute.MAIN
+        else -> DynaRoute.SPLASH
+      }
+    }
+  var activeTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
+  val saveableStateHolder = rememberSaveableStateHolder()
   val backStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = backStackEntry?.destination?.route ?: resolvedStartRoute
   val snackbarHostState = remember { SnackbarHostState() }
@@ -137,13 +146,9 @@ fun DynaApp(
     }
   }
 
-  fun navigateTab(route: String) {
-    if (route == currentRoute) return
-    navController.navigate(route) {
-      popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-      launchSingleTop = true
-      restoreState = true
-    }
+  fun selectTab(route: String) {
+    if (route == activeTab) return
+    activeTab = route
   }
 
   DynaTheme(
@@ -152,10 +157,7 @@ fun DynaApp(
   ) {
     val tokens = LocalDynaTokens.current
     val strings = LocalDynaStrings.current
-    val showFloatingPillNav =
-      currentRoute == DynaRoute.BERANDA ||
-        currentRoute == DynaRoute.GAYA ||
-        currentRoute == DynaRoute.PENGATURAN
+    val showFloatingPillNav = currentRoute == DynaRoute.MAIN
 
     DynaCanvasBackground {
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -175,13 +177,21 @@ fun DynaApp(
             NavHost(
               navController = navController,
               startDestination = resolvedStartRoute,
-              modifier = Modifier.fillMaxWidth().widthIn(max = 860.dp),
+              enterTransition = { EnterTransition.None },
+              exitTransition = { ExitTransition.None },
+              popEnterTransition = { EnterTransition.None },
+              popExitTransition = { ExitTransition.None },
+              modifier = Modifier.fillMaxSize().widthIn(max = 860.dp),
             ) {
               composable(DynaRoute.SPLASH) {
                 SplashScreen(
                   permissions = uiState.permissions,
+                  onRefreshPermissions = viewModel::refreshPermissions,
                   onSplashCompleted = { hasRequired ->
-                    val nextRoute = if (hasRequired) DynaRoute.BERANDA else DynaRoute.GATE
+                    val nextRoute = if (hasRequired) DynaRoute.MAIN else DynaRoute.GATE
+                    if (hasRequired) {
+                      activeTab = DynaRoute.BERANDA
+                    }
                     navController.navigate(nextRoute) {
                       popUpTo(DynaRoute.SPLASH) { inclusive = true }
                       launchSingleTop = true
@@ -190,92 +200,124 @@ fun DynaApp(
                 )
               }
               composable(DynaRoute.GATE) {
+                LaunchedEffect(
+                  uiState.permissions.hasOverlayPermission,
+                  uiState.permissions.hasNotificationAccess,
+                ) {
+                  if (
+                    initialRoute != DynaRoute.GATE &&
+                      uiState.permissions.hasOverlayPermission &&
+                      uiState.permissions.hasNotificationAccess
+                  ) {
+                    viewModel.setOverlayEnabled(true)
+                    activeTab = DynaRoute.BERANDA
+                    navController.navigate(DynaRoute.MAIN) {
+                      popUpTo(DynaRoute.GATE) { inclusive = true }
+                      launchSingleTop = true
+                    }
+                  }
+                }
                 PermissionGateScreen(
                   permissions = uiState.permissions,
                   onOpenOverlaySettings = viewModel::openOverlaySettings,
                   onOpenNotificationSettings = viewModel::openNotificationAccessSettings,
                   onContinue = {
                     viewModel.setOverlayEnabled(true)
-                    navController.navigate(DynaRoute.BERANDA) {
+                    activeTab = DynaRoute.BERANDA
+                    navController.navigate(DynaRoute.MAIN) {
                       popUpTo(DynaRoute.GATE) { inclusive = true }
                       launchSingleTop = true
                     }
                   },
                 )
               }
-              composable(DynaRoute.BERANDA) {
-                BerandaScreen(
-                  uiState = uiState,
-                  onAddShortcut = viewModel::addShortcut,
-                  onRemoveShortcut = viewModel::removeShortcut,
-                  onReorderShortcut = viewModel::reorderShortcut,
-                  onDeleteHistoryEntry = viewModel::deleteNotificationHistoryEntry,
-                  onClearHistory = viewModel::clearNotificationHistory,
-                  getAppIconBitmap = viewModel::getAppIconBitmap,
-                )
-              }
-              composable(DynaRoute.GAYA) {
-                GayaScreen(
-                  uiState = uiState,
-                  onUpdateAppearance = viewModel::updateAppearance,
-                  onResetAppearance = viewModel::resetAppearance,
-                  onTestNotification = viewModel::triggerTestNotification,
-                  onTestChatNotification = viewModel::triggerTestChatNotification,
-                  onTestCallAndMedia = viewModel::triggerTestCallAndMedia,
-                  onToggleOverlayExpanded = viewModel::togglePreviewOverlayExpanded,
-                  onSelectQuickCategory = viewModel::setPreviewQuickMenuCategory,
-                  onHideIsland = viewModel::hideIsland,
-                  onRestoreIsland = viewModel::restoreIsland,
-                  onStartTimer = viewModel::startTimer,
-                  onToggleTimerPause = viewModel::toggleTimerPause,
-                  onStopTimer = viewModel::stopTimer,
-                  onStartStopwatch = viewModel::startStopwatch,
-                  onToggleStopwatchPause = viewModel::toggleStopwatchPause,
-                  onLapStopwatch = viewModel::recordStopwatchLap,
-                  onStopStopwatch = viewModel::stopStopwatch,
-                  onDismissNotification = viewModel::dismissActiveNotification,
-                  onStartReply = viewModel::startReplyInPreview,
-                  onCancelReply = viewModel::cancelReplyInPreview,
-                  onSendSimulatedReply = viewModel::sendSimulatedReply,
-                  onMediaPlayPause = viewModel::toggleSimulatedMediaPlayPause,
-                  onMediaFavorite = viewModel::toggleSimulatedMediaFavorite,
-                  onCallToggleMute = viewModel::toggleCallMute,
-                  onCallToggleVideo = viewModel::toggleCallVideo,
-                  onDismissCall = viewModel::dismissCall,
-                  onLaunchShortcut = viewModel::launchApp,
-                  onOpenCalendarDate = viewModel::openGoogleCalendarForDate,
-                  onRefreshWeather = { viewModel.refreshWeather(force = true) },
-                  onSwapSecondaryActivity = viewModel::swapSecondaryActivity,
-                  getAppIconBitmap = viewModel::getAppIconBitmap,
-                )
-              }
-              composable(DynaRoute.PENGATURAN) {
-                PengaturanScreen(
-                  uiState = uiState,
-                  onRefreshPermissions = viewModel::refreshPermissions,
-                  onSetLanguage = viewModel::setLanguage,
-                  onSetDashboardThemeMode = viewModel::setDashboardThemeMode,
-                  onSetOverlayEnabled = viewModel::setOverlayEnabled,
-                  onSetCalendarEnabled = viewModel::setCalendarEnabled,
-                  onSetWeatherEnabled = viewModel::setWeatherEnabled,
-                  onSetShortcutsEnabled = viewModel::setShortcutsEnabled,
-                  onSetNotificationActivityEnabled = viewModel::setNotificationActivityEnabled,
-                  onSetShowNotificationPreview = viewModel::setShowNotificationPreview,
-                  onSetMediaActivityEnabled = viewModel::setMediaActivityEnabled,
-                  onSetCallActivityEnabled = viewModel::setCallActivityEnabled,
-                  onSetBatteryActivityEnabled = viewModel::setBatteryActivityEnabled,
-                  onSetTimerActivityEnabled = viewModel::setTimerActivityEnabled,
-                  onSetStopwatchEnabled = viewModel::setStopwatchEnabled,
-                  onSetPrayerAlarmEnabled = viewModel::setPrayerAlarmEnabled,
-                  onSetHideTopDotEnabled = viewModel::setHideTopDotEnabled,
-                  onSearchCities = viewModel::searchCities,
-                  onClearCitySearch = viewModel::clearCitySearch,
-                  onSelectCity = { name, lat, lon ->
-                    viewModel.selectCity(name, lat, lon, isGps = false)
-                  },
-                  onUseCurrentGpsLocation = viewModel::useCurrentGpsLocation,
-                  onResetAllSettings = viewModel::resetAllSettings,
-                )
+              composable(DynaRoute.MAIN) {
+                BackHandler(enabled = activeTab != DynaRoute.BERANDA) {
+                  activeTab = DynaRoute.BERANDA
+                }
+                saveableStateHolder.SaveableStateProvider(activeTab) {
+                  when (activeTab) {
+                    DynaRoute.BERANDA ->
+                      BerandaScreen(
+                        uiState = uiState,
+                        onAddShortcut = viewModel::addShortcut,
+                        onRemoveShortcut = viewModel::removeShortcut,
+                        onReorderShortcut = viewModel::reorderShortcut,
+                        onSetAppNotificationMode = viewModel::setAppNotificationMode,
+                        onResetAppNotificationModes = viewModel::resetAppNotificationModes,
+                        getAppIconBitmap = viewModel::getAppIconBitmap,
+                      )
+                    DynaRoute.GAYA ->
+                      GayaScreen(
+                        uiState = uiState,
+                        onUpdateAppearance = viewModel::updateAppearance,
+                        onSetThemePreset = viewModel::setThemePreset,
+                        onUpdateCustomColors = viewModel::updateCustomColors,
+                        onResetAppearance = viewModel::resetAppearance,
+                        onTestNotification = viewModel::triggerTestNotification,
+                        onTestChatNotification = viewModel::triggerTestChatNotification,
+                        onTestMusic = viewModel::triggerTestMusic,
+                        onTestCall = viewModel::triggerTestCall,
+                        onToggleOverlayExpanded = viewModel::togglePreviewOverlayExpanded,
+                        onSelectQuickCategory = viewModel::setPreviewQuickMenuCategory,
+                        onHideIsland = viewModel::hideIsland,
+                        onRestoreIsland = viewModel::restoreIsland,
+                        onStartTimer = viewModel::startTimer,
+                        onToggleTimerPause = viewModel::toggleTimerPause,
+                        onStopTimer = viewModel::stopTimer,
+                        onStartStopwatch = viewModel::startStopwatch,
+                        onToggleStopwatchPause = viewModel::toggleStopwatchPause,
+                        onLapStopwatch = viewModel::recordStopwatchLap,
+                        onStopStopwatch = viewModel::stopStopwatch,
+                        onDismissNotification = viewModel::dismissActiveNotification,
+                        onStartReply = viewModel::startReplyInPreview,
+                        onCancelReply = viewModel::cancelReplyInPreview,
+                        onSendSimulatedReply = viewModel::sendSimulatedReply,
+                        onMediaPlayPause = viewModel::toggleSimulatedMediaPlayPause,
+                        onMediaFavorite = viewModel::toggleSimulatedMediaFavorite,
+                        onDismissMedia = viewModel::dismissMedia,
+                        onRestoreMedia = viewModel::restoreMedia,
+                        onCallToggleMute = viewModel::toggleCallMute,
+                        onCallToggleVideo = viewModel::toggleCallVideo,
+                        onDismissCall = viewModel::dismissCall,
+                        onRestoreCall = viewModel::restoreCall,
+                        onTestCharging = viewModel::triggerTestCharging,
+                        onDismissCharging = viewModel::dismissChargingBanner,
+                        onLaunchShortcut = viewModel::launchApp,
+                        onOpenCalendarDate = viewModel::openGoogleCalendarForDate,
+                        onRefreshWeather = { viewModel.refreshWeather(force = true) },
+                        onSwapSecondaryActivity = viewModel::swapSecondaryActivity,
+                        getAppIconBitmap = viewModel::getAppIconBitmap,
+                      )
+                    else ->
+                      PengaturanScreen(
+                        uiState = uiState,
+                        onRefreshPermissions = viewModel::refreshPermissions,
+                        onSetLanguage = viewModel::setLanguage,
+                        onSetDashboardThemeMode = viewModel::setDashboardThemeMode,
+                        onSetOverlayEnabled = viewModel::setOverlayEnabled,
+                        onSetCalendarEnabled = viewModel::setCalendarEnabled,
+                        onSetWeatherEnabled = viewModel::setWeatherEnabled,
+                        onSetShortcutsEnabled = viewModel::setShortcutsEnabled,
+                        onSetNotificationActivityEnabled = viewModel::setNotificationActivityEnabled,
+                        onSetShowNotificationPreview = viewModel::setShowNotificationPreview,
+                        onSetMediaActivityEnabled = viewModel::setMediaActivityEnabled,
+                        onSetCallActivityEnabled = viewModel::setCallActivityEnabled,
+                        onSetBatteryActivityEnabled = viewModel::setBatteryActivityEnabled,
+                        onSetTimerActivityEnabled = viewModel::setTimerActivityEnabled,
+                        onSetStopwatchEnabled = viewModel::setStopwatchEnabled,
+                        onSetPrayerAlarmEnabled = viewModel::setPrayerAlarmEnabled,
+                        onSetHideTopDotEnabled = viewModel::setHideTopDotEnabled,
+                        onSearchCities = viewModel::searchCities,
+                        onClearCitySearch = viewModel::clearCitySearch,
+                        onSelectCity = { name, lat, lon ->
+                          viewModel.selectCity(name, lat, lon, isGps = false)
+                        },
+                        onUseCurrentGpsLocation = viewModel::useCurrentGpsLocation,
+                        onResetAllSettings = viewModel::resetAllSettings,
+                      )
+                  }
+                }
               }
             }
           }
@@ -283,8 +325,8 @@ fun DynaApp(
 
         if (showFloatingPillNav) {
           FloatingIconOnlyPillNavBar(
-            currentRoute = currentRoute,
-            onNavigate = ::navigateTab,
+            currentRoute = activeTab,
+            onNavigate = ::selectTab,
             contentDescriptions =
               mapOf(
                 DynaRoute.BERANDA to strings.navHomeCd,
@@ -329,7 +371,7 @@ private fun FloatingIconOnlyPillNavBar(
             Modifier.size(48.dp)
               .clip(CircleShape)
               .background(if (selected) tokens.surfaceRaised else Color.Transparent)
-              .clickable(role = Role.Tab) { onNavigate(tab.route) }
+              .clickable(enabled = !selected, role = Role.Tab) { onNavigate(tab.route) }
               .testTag(tab.testTag),
           contentAlignment = Alignment.Center,
         ) {

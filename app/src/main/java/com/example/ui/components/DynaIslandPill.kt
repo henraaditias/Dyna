@@ -3,9 +3,14 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -51,16 +56,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -78,6 +89,7 @@ import com.example.domain.model.BatterySnapshot
 import com.example.domain.model.ExpressionState
 import com.example.domain.model.IdleDisplayMode
 import com.example.domain.model.IdlePlacement
+import com.example.domain.model.IdleSideInfoType
 import com.example.domain.model.IslandAppearance
 import com.example.domain.model.PrayerSchedule
 import com.example.domain.model.QuickMenuCategory
@@ -88,8 +100,10 @@ import com.example.ui.theme.DynaMonoTypography
 import com.example.ui.theme.DynaPalette
 import com.example.ui.theme.LocalDynaStrings
 import java.time.LocalDate
-import kotlin.math.abs
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -119,6 +133,7 @@ fun DynaIslandPill(
   onSwipeUpCollapse: () -> Unit = onClick,
   onHideIsland: () -> Unit = {},
   onRestoreIsland: () -> Unit = {},
+  onDragHiddenOffset: (Float, Float, Boolean) -> Unit = { _, _, _ -> },
   onToggleTimerPause: () -> Unit = {},
   onStopTimer: () -> Unit = {},
   onStartTimer: (Int) -> Unit = {},
@@ -136,11 +151,14 @@ fun DynaIslandPill(
   onMediaNext: () -> Unit = {},
   onMediaPrevious: () -> Unit = {},
   onMediaFavorite: () -> Unit = {},
+  onDismissMedia: () -> Unit = {},
+  onRestoreMedia: () -> Unit = {},
   onCallAnswer: () -> Unit = {},
   onCallToggleMute: () -> Unit = {},
   onCallToggleVideo: () -> Unit = {},
   onCallDecline: () -> Unit = {},
   onDismissCall: () -> Unit = {},
+  onRestoreCall: () -> Unit = {},
   onDismissCharging: () -> Unit = {},
   onDismissLowBattery: () -> Unit = {},
   onDismissPrayerAlarm: () -> Unit = {},
@@ -156,10 +174,13 @@ fun DynaIslandPill(
   onSwapSecondaryActivity: (ActivityType) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  val bgColor = DynaPalette.IslandBg
-  val fgColor = DynaPalette.IslandTextPrimary
-  val accentColor = DynaPalette.IslandTextPrimary
-  val iconColor = DynaPalette.IslandTextSecondary
+  val resolvedTheme = appearance.resolvedColors()
+  val bgColor = Color(resolvedTheme.backgroundArgb)
+  val fgColor = Color(resolvedTheme.foregroundArgb)
+  val accentColor = Color(resolvedTheme.accentArgb)
+  val iconColor = Color(resolvedTheme.iconArgb)
+  val surfaceColor = fgColor.copy(alpha = 0.09f)
+  val borderColor = fgColor.copy(alpha = 0.16f)
   val haptic = LocalHapticFeedback.current
   val strings = LocalDynaStrings.current
 
@@ -167,11 +188,13 @@ fun DynaIslandPill(
     HiddenTopDot(
       bgColor = bgColor,
       accentColor = accentColor,
+      borderColor = borderColor,
       restoreDescription = strings.pillRestoreIslandCd,
       onRestore = {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         onRestoreIsland()
       },
+      onDragOffset = onDragHiddenOffset,
       modifier = modifier,
     )
     return
@@ -196,20 +219,32 @@ fun DynaIslandPill(
         else -> activity.expressionOverride ?: appearance.selectedExpression
       }
 
+  val punchExtraWidth =
+    if (activity.type == ActivityType.IDLE && appearance.punchHoleModeEnabled) {
+      appearance.punchHoleWidthDp.coerceIn(18f, 44f)
+    } else {
+      0f
+    }
+
   val collapsedWidth =
     when (activity.type) {
       ActivityType.IDLE ->
-        when (appearance.idleDisplayMode) {
-          IdleDisplayMode.CIRCLE_FACE -> appearance.heightDp.coerceIn(32f, 54f)
-          IdleDisplayMode.PILL_CENTER_FACE -> appearance.widthDp.coerceIn(92f, maxWidthDp)
-          IdleDisplayMode.PILL_LEFT_FACE_INFO -> appearance.widthDp.coerceIn(124f, maxWidthDp)
+        if (appearance.punchHoleModeEnabled) {
+          (appearance.widthDp + punchExtraWidth).coerceIn(138f, maxWidthDp)
+        } else {
+          when (appearance.idleDisplayMode) {
+            IdleDisplayMode.CIRCLE_FACE -> appearance.heightDp.coerceIn(32f, 54f)
+            IdleDisplayMode.PILL_CENTER_FACE -> appearance.widthDp.coerceIn(92f, maxWidthDp)
+            IdleDisplayMode.PILL_LEFT_FACE_INFO -> appearance.widthDp.coerceIn(124f, maxWidthDp)
+          }
         }
       ActivityType.TIMER,
       ActivityType.STOPWATCH -> (appearance.widthDp + 36f).coerceIn(156f, maxWidthDp)
+      ActivityType.CHARGING ->
+        (appearance.widthDp + 24f).coerceIn(156f, 196f).coerceAtMost(maxWidthDp)
       ActivityType.NOTIFICATION,
       ActivityType.MEDIA,
       ActivityType.CALL,
-      ActivityType.CHARGING,
       ActivityType.LOW_BATTERY,
       ActivityType.PRAYER_ALARM -> (appearance.widthDp + 56f).coerceIn(184f, maxWidthDp)
     }
@@ -221,7 +256,7 @@ fun DynaIslandPill(
       isCardExpanded && activity.type == ActivityType.IDLE ->
         appearance.menuWidthDp.coerceIn(250f, maxWidthDp)
       isCardExpanded -> maxWidthDp.coerceIn(260f, 344f)
-      isIdleMenuDockOpen -> appearance.widthDp.coerceIn(138f, 210f)
+      isIdleMenuDockOpen -> collapsedWidth.coerceIn(32f, maxWidthDp)
       else -> collapsedWidth.coerceIn(32f, maxWidthDp)
     }
 
@@ -250,20 +285,20 @@ fun DynaIslandPill(
               }
             baseNotifH.coerceAtMost(appearance.notificationMaxHeightDp.coerceIn(112f, 240f))
           }
-          ActivityType.MEDIA -> 146f
+          ActivityType.MEDIA -> 162f
           ActivityType.CALL -> 134f
-          ActivityType.CHARGING,
+          ActivityType.CHARGING -> 112f
           ActivityType.LOW_BATTERY,
           ActivityType.PRAYER_ALARM -> 96f
         }
-      isIdleMenuDockOpen -> appearance.heightDp.coerceIn(34f, 44f)
       else -> appearance.heightDp.coerceIn(30f, 54f)
     }
 
   val targetRadiusDp =
     when {
       activity.type == ActivityType.IDLE &&
-        !isExpanded &&
+        (!isExpanded || isIdleMenuDockOpen) &&
+        !appearance.punchHoleModeEnabled &&
         appearance.idleDisplayMode == IdleDisplayMode.CIRCLE_FACE -> 999f
       isCardExpanded -> appearance.cornerRadiusDp.coerceIn(18f, 28f)
       appearance.idlePlacement == IdlePlacement.FIXED_TOP && activity.type == ActivityType.IDLE ->
@@ -348,12 +383,46 @@ fun DynaIslandPill(
             ),
         shape = RoundedCornerShape(animRadius),
         color = bgColor,
-        border = BorderStroke(1.dp, DynaPalette.IslandBorder),
+        border =
+          BorderStroke(
+            width =
+              if (activity.type == ActivityType.NOTIFICATION) {
+                1.dp + (1.2.dp * rememberInfiniteTransition(label = "notification_glow").animateFloat(
+                  initialValue = 0f,
+                  targetValue = 1f,
+                  animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 900, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse,
+                  ),
+                  label = "glow_w",
+                ).value)
+              } else {
+                1.dp
+              },
+            color =
+              if (activity.type == ActivityType.NOTIFICATION) {
+                lerp(
+                  borderColor,
+                  accentColor,
+                  rememberInfiniteTransition(label = "notification_glow_c").animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                      animation = tween(durationMillis = 900, easing = LinearEasing),
+                      repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "glow_c",
+                  ).value
+                )
+              } else {
+                borderColor
+              },
+          ),
       ) {
         AnimatedContent(
           targetState = Triple(isCardExpanded, isIdleMenuDockOpen, activity to quickMenuCategory),
           contentKey = { (cardExp, dockOpen, pair) ->
-            "${cardExp}_${dockOpen}_${pair.first.type}_${pair.first.id}_${pair.second}_${pair.first.isCallMuted}_${pair.first.mediaIsPlaying}"
+            "${cardExp}_${dockOpen}_${pair.first.type}_${pair.first.id}_${pair.second}_${pair.first.isCallMuted}_${pair.first.mediaIsPlaying}_${pair.first.batteryLevel}_${pair.first.isChargingFull}"
           },
           transitionSpec = {
             val duration = if (appearance.animationEnabled) (180 / speed).toInt() else 0
@@ -367,10 +436,12 @@ fun DynaIslandPill(
           when {
             dockOpen ->
               CompactMenuOpenHeaderContent(
+                appearance = appearance,
+                collapsedWidthDp = collapsedWidth,
                 expression = activeExpression,
                 fgColor = fgColor,
                 accentColor = accentColor,
-                animationEnabled = appearance.animationEnabled,
+                iconColor = iconColor,
               )
             !cardExpanded ->
               CollapsedPillContent(
@@ -400,8 +471,12 @@ fun DynaIslandPill(
                       appIconProvider = appIconProvider,
                       language = language,
                       hideTopDotEnabled = hideTopDotEnabled,
+                      bgColor = bgColor,
                       fgColor = fgColor,
                       accentColor = accentColor,
+                      iconColor = iconColor,
+                      surfaceColor = surfaceColor,
+                      borderColor = borderColor,
                       onSelectCategory = onSelectQuickCategory,
                       onCollapse = onClick,
                       onHideIsland = onHideIsland,
@@ -419,9 +494,12 @@ fun DynaIslandPill(
                   ActivityType.NOTIFICATION ->
                     ExpandedNotificationContent(
                       activity = state,
+                      bgColor = bgColor,
                       fgColor = fgColor,
                       accentColor = accentColor,
                       iconColor = iconColor,
+                      surfaceColor = surfaceColor,
+                      borderColor = borderColor,
                       showNotificationPreview = showNotificationPreview,
                       isReplying = isReplying,
                       onCollapse = onClick,
@@ -439,6 +517,8 @@ fun DynaIslandPill(
                       fgColor = fgColor,
                       accentColor = accentColor,
                       iconColor = iconColor,
+                      surfaceColor = surfaceColor,
+                      borderColor = borderColor,
                       onTogglePause = onToggleTimerPause,
                       onLap = {},
                       onStop = onStopTimer,
@@ -450,6 +530,8 @@ fun DynaIslandPill(
                       fgColor = fgColor,
                       accentColor = accentColor,
                       iconColor = iconColor,
+                      surfaceColor = surfaceColor,
+                      borderColor = borderColor,
                       onTogglePause = onToggleStopwatchPause,
                       onLap = onLapStopwatch,
                       onStop = onStopStopwatch,
@@ -457,35 +539,43 @@ fun DynaIslandPill(
                   ActivityType.MEDIA ->
                     ExpandedMediaContent(
                       activity = state,
+                      bgColor = bgColor,
                       fgColor = fgColor,
                       accentColor = accentColor,
                       iconColor = iconColor,
+                      surfaceColor = surfaceColor,
+                      borderColor = borderColor,
                       onPrevious = onMediaPrevious,
                       onPlayPause = onMediaPlayPause,
                       onNext = onMediaNext,
                       onToggleFavorite = onMediaFavorite,
                       onCollapse = onClick,
+                      onDismiss = onDismissMedia,
                     )
                   ActivityType.CALL ->
                     ExpandedCallContent(
                       activity = state,
                       fgColor = fgColor,
+                      iconColor = iconColor,
+                      surfaceColor = surfaceColor,
+                      borderColor = borderColor,
                       onAnswer = onCallAnswer,
                       onToggleMute = onCallToggleMute,
                       onToggleVideo = onCallToggleVideo,
                       onDecline = onCallDecline,
+                      onCollapse = onClick,
                       onDismiss = onDismissCall,
                     )
-                  ActivityType.CHARGING -> {
-                    val (icon, tint) = systemActivityIcon(ActivityType.CHARGING)
-                    ExpandedSystemBannerContent(
+                  ActivityType.CHARGING ->
+                    ExpandedChargingContent(
                       activity = state,
-                      icon = icon,
-                      tintColor = tint,
                       fgColor = fgColor,
+                      iconColor = iconColor,
+                      surfaceColor = surfaceColor,
+                      borderColor = borderColor,
+                      onCollapse = onClick,
                       onDismiss = onDismissCharging,
                     )
-                  }
                   ActivityType.LOW_BATTERY -> {
                     val (icon, tint) = systemActivityIcon(ActivityType.LOW_BATTERY)
                     ExpandedSystemBannerContent(
@@ -493,6 +583,9 @@ fun DynaIslandPill(
                       icon = icon,
                       tintColor = tint,
                       fgColor = fgColor,
+                      iconColor = iconColor,
+                      surfaceColor = surfaceColor,
+                      borderColor = borderColor,
                       onDismiss = onDismissLowBattery,
                     )
                   }
@@ -503,6 +596,9 @@ fun DynaIslandPill(
                       icon = icon,
                       tintColor = tint,
                       fgColor = fgColor,
+                      iconColor = iconColor,
+                      surfaceColor = surfaceColor,
+                      borderColor = borderColor,
                       onDismiss = onDismissPrayerAlarm,
                     )
                   }
@@ -525,6 +621,14 @@ fun DynaIslandPill(
             ActivityType.PRAYER_ALARM -> Icons.Filled.Mosque
             else -> Icons.Filled.Notifications
           }
+        val badgeAppIcon =
+          remember(badge.packageName, badge.type) {
+            if (badge.type == ActivityType.NOTIFICATION && !badge.packageName.isNullOrBlank()) {
+              appIconProvider(badge.packageName)
+            } else {
+              null
+            }
+          }
         Surface(
           modifier =
             Modifier.height(appearance.heightDp.coerceIn(30f, 44f).dp)
@@ -533,18 +637,41 @@ fun DynaIslandPill(
               .testTag("dyna_secondary_badge"),
           shape = CircleShape,
           color = bgColor,
-          border = BorderStroke(1.dp, DynaPalette.IslandBorder),
+          border =
+            BorderStroke(
+              1.dp,
+              if (badge.type == ActivityType.NOTIFICATION) accentColor.copy(alpha = 0.55f)
+              else borderColor,
+            ),
         ) {
-          Box(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center,
+          Row(
+            modifier = Modifier.padding(horizontal = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
           ) {
-            Icon(
-              imageVector = badgeIcon,
-              contentDescription = badge.label,
-              tint = fgColor,
-              modifier = Modifier.size(14.dp),
-            )
+            if (badgeAppIcon != null) {
+              Image(
+                bitmap = badgeAppIcon.asImageBitmap(),
+                contentDescription = badge.label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(16.dp).clip(CircleShape),
+              )
+            } else {
+              Icon(
+                imageVector = badgeIcon,
+                contentDescription = badge.label,
+                tint = if (badge.type == ActivityType.NOTIFICATION) accentColor else fgColor,
+                modifier = Modifier.size(14.dp),
+              )
+            }
+            if (badge.type == ActivityType.NOTIFICATION) {
+              Box(
+                modifier =
+                  Modifier.size(5.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+              )
+            }
           }
         }
       }
@@ -566,6 +693,13 @@ fun DynaIslandPill(
           bgColor = bgColor,
           fgColor = fgColor,
           accentColor = accentColor,
+          surfaceColor = surfaceColor,
+          borderColor = borderColor,
+          iconColor = iconColor,
+          hasHiddenMedia = activity.hasHiddenMedia,
+          hasHiddenCall = activity.hasHiddenCall,
+          onRestoreMedia = onRestoreMedia,
+          onRestoreCall = onRestoreCall,
           onSelectItem = { item ->
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             when {
@@ -585,34 +719,26 @@ fun DynaIslandPill(
 private fun HiddenTopDot(
   bgColor: Color,
   accentColor: Color,
+  borderColor: Color,
   restoreDescription: String,
   onRestore: () -> Unit,
+  onDragOffset: (Float, Float, Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val density = LocalDensity.current.density
   Box(
     modifier =
       modifier
-        .width(64.dp)
+        .width(56.dp)
         .height(48.dp)
         .semantics { contentDescription = restoreDescription }
-        .pointerInput(Unit) {
-          var triggered = false
-          var totalDragX = 0f
-          var totalDragY = 0f
+        .pointerInput(density) {
           detectDragGestures(
-            onDragStart = {
-              triggered = false
-              totalDragX = 0f
-              totalDragY = 0f
+            onDrag = { change, dragAmount ->
+              change.consume()
+              onDragOffset(dragAmount.x / density, dragAmount.y / density, false)
             },
-            onDrag = { _, dragAmount ->
-              totalDragX += dragAmount.x
-              totalDragY += dragAmount.y
-              if (!triggered && (abs(totalDragY) > 10f || abs(totalDragX) > 14f)) {
-                triggered = true
-                onRestore()
-              }
-            },
+            onDragEnd = { onDragOffset(0f, 0f, true) },
           )
         }
         .clickable(onClick = onRestore)
@@ -620,15 +746,22 @@ private fun HiddenTopDot(
     contentAlignment = Alignment.TopCenter,
   ) {
     Surface(
-      modifier = Modifier.padding(top = 4.dp).width(34.dp).height(9.dp),
+      modifier = Modifier.padding(top = 4.dp).width(38.dp).height(14.dp),
       shape = CircleShape,
-      color = bgColor.copy(alpha = 0.85f),
-      border = BorderStroke(1.dp, DynaPalette.IslandBorder),
+      color = bgColor.copy(alpha = 0.92f),
+      border = BorderStroke(1.dp, borderColor),
     ) {
-      Box(contentAlignment = Alignment.Center) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
+      ) {
         Box(
           modifier =
-            Modifier.size(4.dp).clip(CircleShape).background(accentColor.copy(alpha = 0.9f))
+            Modifier.size(5.dp).clip(CircleShape).background(accentColor.copy(alpha = 0.95f))
+        )
+        Box(
+          modifier =
+            Modifier.width(10.dp).height(2.dp).clip(CircleShape).background(accentColor.copy(alpha = 0.4f))
         )
       }
     }
@@ -637,13 +770,61 @@ private fun HiddenTopDot(
 
 @Composable
 private fun CompactMenuOpenHeaderContent(
+  appearance: IslandAppearance,
+  collapsedWidthDp: Float,
   expression: ExpressionState,
   fgColor: Color,
   accentColor: Color,
-  animationEnabled: Boolean,
+  iconColor: Color,
 ) {
+  val faceSize = (appearance.heightDp * 0.64f).coerceIn(18f, 26f).dp
+  if (!appearance.punchHoleModeEnabled && appearance.idleDisplayMode == IdleDisplayMode.CIRCLE_FACE) {
+    Box(
+      modifier = Modifier.fillMaxWidth().padding(4.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      DynamicIslandFace(
+        expression = expression,
+        featureColor = fgColor,
+        accentColor = accentColor,
+        animationEnabled = appearance.animationEnabled,
+        sizeDp = faceSize,
+      )
+    }
+    return
+  }
+
+  if (appearance.punchHoleModeEnabled) {
+    val cutoutGap = appearance.punchHoleWidthDp.coerceIn(18f, 44f).dp
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+        DynamicIslandFace(
+          expression = expression,
+          featureColor = fgColor,
+          accentColor = accentColor,
+          animationEnabled = appearance.animationEnabled,
+          sizeDp = faceSize,
+        )
+      }
+      Spacer(modifier = Modifier.width(cutoutGap))
+      Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+        Icon(
+          imageVector = Icons.Filled.Close,
+          contentDescription = "Tutup",
+          tint = iconColor,
+          modifier = Modifier.size(14.dp),
+        )
+      }
+    }
+    return
+  }
+
   Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
@@ -651,18 +832,20 @@ private fun CompactMenuOpenHeaderContent(
       expression = expression,
       featureColor = fgColor,
       accentColor = accentColor,
-      animationEnabled = animationEnabled,
-      sizeDp = 22.dp,
+      animationEnabled = appearance.animationEnabled,
+      sizeDp = faceSize,
     )
-    Text(
-      text = "MENU",
-      style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
-      color = DynaPalette.IslandTextSecondary,
-    )
+    if (collapsedWidthDp >= 136f) {
+      Text(
+        text = "MENU",
+        style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
+        color = iconColor,
+      )
+    }
     Icon(
       imageVector = Icons.Filled.Close,
       contentDescription = "Tutup",
-      tint = DynaPalette.IslandTextSecondary,
+      tint = iconColor,
       modifier = Modifier.size(14.dp),
     )
   }
@@ -681,10 +864,36 @@ private fun CollapsedPillContent(
   iconColor: Color,
 ) {
   val horizontalPad =
-    if (activity.type == ActivityType.IDLE && appearance.idleDisplayMode == IdleDisplayMode.CIRCLE_FACE) {
+    if (
+      activity.type == ActivityType.IDLE &&
+        !appearance.punchHoleModeEnabled &&
+        appearance.idleDisplayMode == IdleDisplayMode.CIRCLE_FACE
+    ) {
       4.dp
     } else {
       12.dp
+    }
+
+  var now by remember { mutableStateOf(LocalDateTime.now()) }
+  LaunchedEffect(appearance.idleSideInfoType) {
+    if (appearance.idleSideInfoType == IdleSideInfoType.CLOCK_DATE) {
+      while (true) {
+        now = LocalDateTime.now()
+        delay(15_000L)
+      }
+    }
+  }
+
+  val sideInfoLabel =
+    when (appearance.idleSideInfoType) {
+      IdleSideInfoType.WEATHER ->
+        weather.temperatureC?.let { "${it.roundToInt()}°C" } ?: "--°C"
+      IdleSideInfoType.PRAYER ->
+        prayerSchedule.nextPrayer?.let { "${it.name.label.take(3)} ${it.formattedTime}" } ?: "Shalat"
+      IdleSideInfoType.BATTERY -> "${batteryState.levelPercent}%"
+      IdleSideInfoType.CLOCK_DATE ->
+        "${now.format(DateTimeFormatter.ofPattern("HH:mm"))} • ${now.format(DateTimeFormatter.ofPattern("dd/MM"))}"
+      IdleSideInfoType.NONE -> null
     }
 
   Row(
@@ -694,39 +903,75 @@ private fun CollapsedPillContent(
   ) {
     when (activity.type) {
       ActivityType.IDLE -> {
-        when (appearance.idleDisplayMode) {
-          IdleDisplayMode.CIRCLE_FACE,
-          IdleDisplayMode.PILL_CENTER_FACE -> {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-              DynamicIslandFace(
-                expression = expression,
-                featureColor = fgColor,
-                accentColor = accentColor,
-                animationEnabled = appearance.animationEnabled,
-                sizeDp = (appearance.heightDp * 0.64f).coerceIn(18f, 28f).dp,
-              )
-            }
-          }
-          IdleDisplayMode.PILL_LEFT_FACE_INFO -> {
-            val sideInfo =
-              weather.temperatureC?.let { "${it.roundToInt()}°C" }
-                ?: prayerSchedule.nextPrayer?.let { "${it.name.label.take(3)} ${it.formattedTime}" }
-                ?: "${batteryState.levelPercent}%"
+        val faceSize = (appearance.heightDp * 0.64f).coerceIn(18f, 28f).dp
+        if (appearance.punchHoleModeEnabled) {
+          val cutoutGap = appearance.punchHoleWidthDp.coerceIn(18f, 44f).dp
+          Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             DynamicIslandFace(
               expression = expression,
               featureColor = fgColor,
               accentColor = accentColor,
               animationEnabled = appearance.animationEnabled,
-              sizeDp = (appearance.heightDp * 0.64f).coerceIn(18f, 28f).dp,
+              sizeDp = faceSize,
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-              text = sideInfo,
-              style = DynaMonoTypography.LabelMono.copy(fontSize = 11.sp),
-              color = fgColor,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+          }
+          Spacer(modifier = Modifier.width(cutoutGap))
+          Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            if (sideInfoLabel != null) {
+              Text(
+                text = sideInfoLabel,
+                style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
+                color = fgColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            } else {
+              Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(accentColor))
+            }
+          }
+        } else {
+          when (appearance.idleDisplayMode) {
+            IdleDisplayMode.CIRCLE_FACE,
+            IdleDisplayMode.PILL_CENTER_FACE -> {
+              Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                DynamicIslandFace(
+                  expression = expression,
+                  featureColor = fgColor,
+                  accentColor = accentColor,
+                  animationEnabled = appearance.animationEnabled,
+                  sizeDp = faceSize,
+                )
+              }
+            }
+            IdleDisplayMode.PILL_LEFT_FACE_INFO -> {
+              if (sideInfoLabel == null) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                  DynamicIslandFace(
+                    expression = expression,
+                    featureColor = fgColor,
+                    accentColor = accentColor,
+                    animationEnabled = appearance.animationEnabled,
+                    sizeDp = faceSize,
+                  )
+                }
+              } else {
+                DynamicIslandFace(
+                  expression = expression,
+                  featureColor = fgColor,
+                  accentColor = accentColor,
+                  animationEnabled = appearance.animationEnabled,
+                  sizeDp = faceSize,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                  text = sideInfoLabel,
+                  style = DynaMonoTypography.LabelMono.copy(fontSize = 11.sp),
+                  color = fgColor,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
           }
         }
       }
@@ -822,7 +1067,75 @@ private fun CollapsedPillContent(
               .testTag("pill_call_mic_indicator")
         )
       }
-      ActivityType.CHARGING,
+      ActivityType.CHARGING -> {
+        val strings = LocalDynaStrings.current
+        val percent = (activity.batteryLevel ?: batteryState.levelPercent).coerceIn(0, 100)
+        val isFull = activity.isChargingFull || percent >= 100
+        val chargingTint = DynaPalette.IslandIndicatorLive
+        val statusText = if (isFull) strings.pillChargedCompact else strings.pillChargingCompact
+
+        Box(
+          modifier =
+            Modifier.size(20.dp)
+              .clip(CircleShape)
+              .background(chargingTint.copy(alpha = 0.16f))
+              .testTag("pill_charging_icon"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.BatteryChargingFull,
+            contentDescription = null,
+            tint = chargingTint,
+            modifier = Modifier.size(13.dp),
+          )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = statusText,
+          style =
+            MaterialTheme.typography.bodySmall.copy(
+              fontWeight = FontWeight.Medium,
+              fontSize = 11.sp,
+            ),
+          color = fgColor,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f).testTag("pill_charging_status"),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+          Box(
+            modifier =
+              Modifier.width(16.dp)
+                .height(7.dp)
+                .clip(CircleShape)
+                .background(fgColor.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.CenterStart,
+          ) {
+            Box(
+              modifier =
+                Modifier.fillMaxWidth(fraction = (percent / 100f).coerceIn(0.12f, 1f))
+                  .height(7.dp)
+                  .clip(CircleShape)
+                  .background(chargingTint)
+            )
+          }
+          Text(
+            text = "$percent%",
+            style =
+              DynaMonoTypography.LabelMono.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+              ),
+            color = chargingTint,
+            maxLines = 1,
+            modifier = Modifier.testTag("pill_charging_percent"),
+          )
+        }
+      }
       ActivityType.LOW_BATTERY,
       ActivityType.PRAYER_ALARM -> {
         val (icon, tint) = systemActivityIcon(activity.type)

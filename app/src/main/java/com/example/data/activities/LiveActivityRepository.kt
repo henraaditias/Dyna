@@ -1,9 +1,11 @@
 package com.example.data.activities
 
+import android.os.SystemClock
 import com.example.domain.model.ActivityAction
 import com.example.domain.model.ActivityActionType
 import com.example.domain.model.ActivityState
 import com.example.domain.model.ActivityType
+import com.example.domain.model.BatteryPluggedMode
 import com.example.domain.model.BatterySnapshot
 import com.example.domain.model.CallSnapshot
 import com.example.domain.model.ExpressionState
@@ -24,7 +26,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-class LiveActivityRepository : ActivityRepository {
+class LiveActivityRepository(
+  private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+) : ActivityRepository {
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -56,16 +60,25 @@ class LiveActivityRepository : ActivityRepository {
   private val _batteryState = MutableStateFlow(BatterySnapshot())
   override val batteryState: StateFlow<BatterySnapshot> = _batteryState.asStateFlow()
 
+  private val _interactionTick = MutableStateFlow(0L)
+  override val interactionTick: StateFlow<Long> = _interactionTick.asStateFlow()
+
   private val _currentActivity = MutableStateFlow(ActivityState.Idle)
   override val currentActivity: StateFlow<ActivityState> = _currentActivity.asStateFlow()
 
   private var callSlot: CallSnapshot? = null
+  private var isCallMinimized: Boolean = false
   private var prayerAlarmSlot: PrayerAlarmSnapshot? = null
   private var timerSnapshot: TimerSnapshot? = null
   private var stopwatchSnapshot: StopwatchSnapshot? = null
   private var notificationSnapshot: NotificationSnapshot? = null
   private var mediaSnapshot: MediaSnapshot? = null
-  private var chargingBannerActive: Boolean = false
+  private var isMediaMinimized: Boolean = false
+  private var dismissedMediaSignature: String? = null
+  private var chargingPluginEnabled: Boolean = true
+  private var chargingPulseActive: Boolean = false
+  private var chargingDismissedForSession: Boolean = false
+  private var testChargingSnapshot: BatterySnapshot? = null
   private var lowBatteryAlertActive: Boolean = false
   private var lowBatteryAlertAcknowledgedLevel: Int? = null
   private var prioritizedOverrideType: ActivityType? = null
@@ -75,6 +88,7 @@ class LiveActivityRepository : ActivityRepository {
   private var timerTickerJob: Job? = null
   private var stopwatchTickerJob: Job? = null
   private var chargingBannerJob: Job? = null
+  private var testChargingJob: Job? = null
   private var expressionJob: Job? = null
   private var testAutoCollapseJob: Job? = null
   private var notificationCounter = 0L
@@ -101,6 +115,8 @@ class LiveActivityRepository : ActivityRepository {
     val hasMarkReadAction: Boolean,
     val hasContentIntent: Boolean,
     val sourcePackageName: String?,
+    val compactSideOnly: Boolean = false,
+    val expandedFromSideBadge: Boolean = false,
     val isTestSimulation: Boolean,
     val eventVersion: Long,
   )
@@ -111,13 +127,21 @@ class LiveActivityRepository : ActivityRepository {
     val cityName: String,
   )
 
+  override fun notifyInteraction() {
+    _interactionTick.value += 1L
+    if (_isDimmed.value) {
+      _isDimmed.value = false
+    }
+  }
+
   override fun toggleOverlayExpanded() {
     val next = !_isOverlayExpanded.value
     _isOverlayExpanded.value = next
-    _isDimmed.value = false
+    notifyInteraction()
     if (!next) {
       _isReplying.value = false
       _quickMenuCategory.value = QuickMenuCategory.NONE
+      collapseSideBadgeIfNeeded()
     } else if (_currentActivity.value.type == ActivityType.IDLE) {
       if (_quickMenuCategory.value == QuickMenuCategory.NONE) {
         _quickMenuCategory.value = QuickMenuCategory.MENU
@@ -129,11 +153,23 @@ class LiveActivityRepository : ActivityRepository {
   override fun setOverlayExpanded(expanded: Boolean) {
     _isOverlayExpanded.value = expanded
     if (expanded) {
-      _isDimmed.value = false
+      notifyInteraction()
       _isIslandHidden.value = false
     } else {
       _isReplying.value = false
       _quickMenuCategory.value = QuickMenuCategory.NONE
+      collapseSideBadgeIfNeeded()
+    }
+  }
+
+  private fun collapseSideBadgeIfNeeded() {
+    val current = notificationSnapshot ?: return
+    if (current.compactSideOnly && current.expandedFromSideBadge) {
+      notificationSnapshot = current.copy(expandedFromSideBadge = false)
+      if (prioritizedOverrideType == ActivityType.NOTIFICATION) {
+        prioritizedOverrideType = null
+      }
+      publishState()
     }
   }
 
@@ -144,7 +180,7 @@ class LiveActivityRepository : ActivityRepository {
     }
     val active = _currentActivity.value
     if (active.type == ActivityType.NOTIFICATION && active.replyCapability != null) {
-      _isDimmed.value = false
+      notifyInteraction()
       _isIslandHidden.value = false
       _isOverlayExpanded.value = true
       _isReplying.value = true
@@ -152,7 +188,7 @@ class LiveActivityRepository : ActivityRepository {
   }
 
   override fun setQuickMenuCategory(category: QuickMenuCategory) {
-    _isDimmed.value = false
+    notifyInteraction()
     _quickMenuCategory.value = category
     if (category == QuickMenuCategory.NONE) {
       _isOverlayExpanded.value = false
@@ -173,7 +209,7 @@ class LiveActivityRepository : ActivityRepository {
   }
 
   override fun openQuickMenu(category: QuickMenuCategory) {
-    _isDimmed.value = false
+    notifyInteraction()
     _isIslandHidden.value = false
     _isReplying.value = false
     _quickMenuCategory.value = category
@@ -182,7 +218,7 @@ class LiveActivityRepository : ActivityRepository {
   }
 
   override fun setDimmed(dimmed: Boolean) {
-    if (_isOverlayExpanded.value && dimmed) return
+    if ((_isOverlayExpanded.value || _isReplying.value) && dimmed) return
     _isDimmed.value = dimmed
   }
 
@@ -196,7 +232,7 @@ class LiveActivityRepository : ActivityRepository {
 
   override fun restoreIsland() {
     _isIslandHidden.value = false
-    _isDimmed.value = false
+    notifyInteraction()
     triggerTransientExpression(ExpressionState.WINK, durationMs = 1_200L)
   }
 
@@ -206,6 +242,8 @@ class LiveActivityRepository : ActivityRepository {
       _isOverlayExpanded.value = false
       _isReplying.value = false
       _quickMenuCategory.value = QuickMenuCategory.NONE
+    } else {
+      notifyInteraction()
     }
   }
 
@@ -229,10 +267,24 @@ class LiveActivityRepository : ActivityRepository {
   }
 
   override fun swapToSecondaryActivity(type: ActivityType) {
+    if (type == ActivityType.MEDIA) {
+      if (mediaSnapshot == null) return
+      isMediaMinimized = false
+      dismissedMediaSignature = null
+    } else if (type == ActivityType.CALL) {
+      if (callSlot == null) return
+      isCallMinimized = false
+    } else if (type == ActivityType.NOTIFICATION) {
+      val notif = notificationSnapshot ?: return
+      notificationSnapshot = notif.copy(expandedFromSideBadge = true)
+    }
     prioritizedOverrideType = type
     _isDimmed.value = false
     _isIslandHidden.value = false
+    _isReplying.value = false
+    _quickMenuCategory.value = QuickMenuCategory.NONE
     _isOverlayExpanded.value = true
+    notifyInteraction()
     publishState()
   }
 
@@ -332,6 +384,7 @@ class LiveActivityRepository : ActivityRepository {
     hasMarkReadAction: Boolean,
     hasContentIntent: Boolean,
     sourcePackageName: String?,
+    compactSideOnly: Boolean,
   ) {
     postNotificationInternal(
       key = key,
@@ -343,6 +396,7 @@ class LiveActivityRepository : ActivityRepository {
       hasMarkReadAction = hasMarkReadAction,
       hasContentIntent = hasContentIntent,
       sourcePackageName = sourcePackageName,
+      compactSideOnly = compactSideOnly,
       isTestSimulation = false,
     )
   }
@@ -357,6 +411,7 @@ class LiveActivityRepository : ActivityRepository {
     hasMarkReadAction: Boolean,
     hasContentIntent: Boolean,
     sourcePackageName: String?,
+    compactSideOnly: Boolean = false,
     isTestSimulation: Boolean,
   ) {
     testAutoCollapseJob?.cancel()
@@ -366,8 +421,42 @@ class LiveActivityRepository : ActivityRepository {
       _isReplying.value = false
     }
 
+    notificationCounter += 1L
+    val alertReaction =
+      if (replyCapability != null) ExpressionState.WAVE_ALERT else ExpressionState.SURPRISED
+
+    if (compactSideOnly) {
+      _isDimmed.value = false
+      if (prioritizedOverrideType == ActivityType.NOTIFICATION) {
+        prioritizedOverrideType = null
+      }
+      notificationSnapshot =
+        NotificationSnapshot(
+          key = key,
+          appName = appName,
+          title = title,
+          text = text,
+          replyCapability = replyCapability,
+          hasMarkReadAction = hasMarkReadAction,
+          hasContentIntent = hasContentIntent,
+          sourcePackageName = sourcePackageName,
+          compactSideOnly = true,
+          expandedFromSideBadge = false,
+          isTestSimulation = isTestSimulation,
+          eventVersion = notificationCounter,
+        )
+      if (_currentActivity.value.type == ActivityType.IDLE && !_isOverlayExpanded.value) {
+        triggerTransientExpression(alertReaction, durationMs = 1_600L)
+      }
+      publishState()
+      return
+    }
+
     val hadBackground =
-      callSlot != null || mediaSnapshot != null || timerSnapshot != null || stopwatchSnapshot != null
+      (callSlot != null && !isCallMinimized) ||
+        (mediaSnapshot != null && !isMediaMinimized) ||
+        timerSnapshot != null ||
+        stopwatchSnapshot != null
     if (notificationSnapshot == null && hadBackground) {
       expandedBeforeInterrupt = _isOverlayExpanded.value
       hasInterruptedBackgroundActivity = true
@@ -378,7 +467,6 @@ class LiveActivityRepository : ActivityRepository {
 
     _isDimmed.value = false
     _quickMenuCategory.value = QuickMenuCategory.NONE
-    notificationCounter += 1L
     notificationSnapshot =
       NotificationSnapshot(
         key = key,
@@ -389,12 +477,12 @@ class LiveActivityRepository : ActivityRepository {
         hasMarkReadAction = hasMarkReadAction,
         hasContentIntent = hasContentIntent,
         sourcePackageName = sourcePackageName,
+        compactSideOnly = false,
+        expandedFromSideBadge = false,
         isTestSimulation = isTestSimulation,
         eventVersion = notificationCounter,
       )
     prioritizedOverrideType = null
-    val alertReaction =
-      if (replyCapability != null) ExpressionState.WAVE_ALERT else ExpressionState.SURPRISED
     triggerTransientExpression(alertReaction, durationMs = 1_800L)
 
     if (
@@ -440,18 +528,55 @@ class LiveActivityRepository : ActivityRepository {
   }
 
   override fun onMediaUpdated(media: MediaSnapshot?) {
-    mediaSnapshot = media
     if (media == null) {
+      mediaSnapshot = null
+      isMediaMinimized = false
+      dismissedMediaSignature = null
       if (prioritizedOverrideType == ActivityType.MEDIA) {
         prioritizedOverrideType = null
       }
       collapseAfterFinishingActivity()
+      publishState()
+      return
     }
+    val signature = "${media.packageName}|${media.title}|${media.artist.orEmpty()}"
+    mediaSnapshot = media
+    if (isMediaMinimized && signature == dismissedMediaSignature) {
+      publishState()
+      return
+    }
+    isMediaMinimized = false
+    dismissedMediaSignature = null
     publishState()
   }
 
+  override fun dismissMedia() {
+    val current = mediaSnapshot
+    if (current != null) {
+      isMediaMinimized = true
+      dismissedMediaSignature =
+        "${current.packageName}|${current.title}|${current.artist.orEmpty()}"
+    }
+    if (prioritizedOverrideType == ActivityType.MEDIA) {
+      prioritizedOverrideType = null
+    }
+    collapseAfterFinishingActivity()
+    publishState()
+  }
+
+  override fun restoreMedia() {
+    if (mediaSnapshot == null) return
+    swapToSecondaryActivity(ActivityType.MEDIA)
+  }
+
   override fun onCallPosted(call: CallSnapshot, autoExpand: Boolean) {
+    val isSameOngoingCall = callSlot?.key == call.key
     callSlot = call
+    if (isSameOngoingCall && isCallMinimized) {
+      publishState()
+      return
+    }
+    isCallMinimized = false
     _isDimmed.value = false
     _isReplying.value = false
     _quickMenuCategory.value = QuickMenuCategory.NONE
@@ -465,6 +590,10 @@ class LiveActivityRepository : ActivityRepository {
   override fun onCallRemoved(key: String) {
     if (callSlot?.key == key) {
       callSlot = null
+      isCallMinimized = false
+      if (prioritizedOverrideType == ActivityType.CALL) {
+        prioritizedOverrideType = null
+      }
       collapseAfterFinishingActivity()
       publishState()
     }
@@ -472,14 +601,23 @@ class LiveActivityRepository : ActivityRepository {
 
   override fun toggleCallMute(muted: Boolean?): Boolean {
     val current = callSlot ?: return false
+    notifyInteraction()
     val nextMuted = muted ?: !current.isMuted
     callSlot = current.copy(isMuted = nextMuted)
     publishState()
     return nextMuted
   }
 
+  override fun syncCallMuteFromSystem(muted: Boolean) {
+    val current = callSlot ?: return
+    if (current.key.startsWith("test_") || current.isMuted == muted) return
+    callSlot = current.copy(isMuted = muted)
+    publishState()
+  }
+
   override fun toggleCallVideo(): Boolean {
     val current = callSlot ?: return false
+    notifyInteraction()
     val nextVideo = !current.isVideoActive
     callSlot =
       current.copy(
@@ -491,7 +629,9 @@ class LiveActivityRepository : ActivityRepository {
   }
 
   override fun dismissCall() {
-    callSlot = null
+    if (callSlot != null) {
+      isCallMinimized = true
+    }
     if (prioritizedOverrideType == ActivityType.CALL) {
       prioritizedOverrideType = null
     }
@@ -499,9 +639,15 @@ class LiveActivityRepository : ActivityRepository {
     publishState()
   }
 
+  override fun restoreCall() {
+    if (callSlot == null) return
+    swapToSecondaryActivity(ActivityType.CALL)
+  }
+
   override fun onBatteryUpdated(snapshot: BatterySnapshot, showChargingBanner: Boolean) {
     val previous = _batteryState.value
     _batteryState.value = snapshot
+    chargingPluginEnabled = showChargingBanner
 
     if (snapshot.isCharging) {
       lowBatteryAlertActive = false
@@ -513,20 +659,31 @@ class LiveActivityRepository : ActivityRepository {
       _isDimmed.value = false
     }
 
-    if (showChargingBanner && snapshot.isCharging && !previous.isCharging) {
-      chargingBannerActive = true
-      _isDimmed.value = false
+    if (showChargingBanner && snapshot.isCharging) {
+      if (!previous.isCharging) {
+        chargingDismissedForSession = false
+        chargingPulseActive = true
+        _isDimmed.value = false
+        chargingBannerJob?.cancel()
+        chargingBannerJob =
+          scope.launch {
+            delay(4_000L)
+            chargingPulseActive = false
+            publishState()
+          }
+      }
+    } else {
       chargingBannerJob?.cancel()
-      chargingBannerJob =
-        scope.launch {
-          delay(4_000L)
-          chargingBannerActive = false
-          collapseAfterFinishingActivity()
-          publishState()
+      chargingPulseActive = false
+      if (!snapshot.isCharging) {
+        chargingDismissedForSession = false
+        if (prioritizedOverrideType == ActivityType.CHARGING) {
+          prioritizedOverrideType = null
         }
-    } else if (!snapshot.isCharging) {
-      chargingBannerJob?.cancel()
-      chargingBannerActive = false
+      }
+      if (!showChargingBanner && prioritizedOverrideType == ActivityType.CHARGING) {
+        prioritizedOverrideType = null
+      }
       collapseAfterFinishingActivity()
     }
 
@@ -535,7 +692,13 @@ class LiveActivityRepository : ActivityRepository {
 
   override fun dismissChargingBanner() {
     chargingBannerJob?.cancel()
-    chargingBannerActive = false
+    testChargingJob?.cancel()
+    testChargingSnapshot = null
+    chargingPulseActive = false
+    chargingDismissedForSession = true
+    if (prioritizedOverrideType == ActivityType.CHARGING) {
+      prioritizedOverrideType = null
+    }
     collapseAfterFinishingActivity()
     publishState()
   }
@@ -598,14 +761,16 @@ class LiveActivityRepository : ActivityRepository {
     scheduleTestAutoCollapse(autoCollapseSeconds.coerceAtLeast(6))
   }
 
-  override fun triggerTestCallAndMedia() {
+  override fun triggerTestMusic() {
     testAutoCollapseJob?.cancel()
     notificationSnapshot = null
+    isMediaMinimized = false
+    dismissedMediaSignature = null
     _isReplying.value = false
     _quickMenuCategory.value = QuickMenuCategory.NONE
-    _isDimmed.value = false
+    notifyInteraction()
     _isIslandHidden.value = false
-    prioritizedOverrideType = null
+    prioritizedOverrideType = ActivityType.MEDIA
 
     mediaSnapshot =
       MediaSnapshot(
@@ -616,11 +781,27 @@ class LiveActivityRepository : ActivityRepository {
         isPlaying = true,
         durationMs = 210_000L,
         positionMs = 84_000L,
+        positionUpdatedElapsedMs = clockMs(),
+        playbackSpeed = 1f,
         hasPrevious = true,
         hasNext = true,
         hasFavoriteAction = true,
         isFavorited = false,
       )
+    _isOverlayExpanded.value = true
+    publishState()
+  }
+
+  override fun triggerTestCall() {
+    testAutoCollapseJob?.cancel()
+    notificationSnapshot = null
+    isCallMinimized = false
+    _isReplying.value = false
+    _quickMenuCategory.value = QuickMenuCategory.NONE
+    notifyInteraction()
+    _isIslandHidden.value = false
+    prioritizedOverrideType = ActivityType.CALL
+
     callSlot =
       CallSnapshot(
         key = "test_call_1",
@@ -637,14 +818,71 @@ class LiveActivityRepository : ActivityRepository {
     publishState()
   }
 
+  override fun triggerTestCallAndMedia() {
+    triggerTestMusic()
+    triggerTestCall()
+    prioritizedOverrideType = null
+    publishState()
+  }
+
+  override fun triggerTestCharging() {
+    testAutoCollapseJob?.cancel()
+    testChargingJob?.cancel()
+    notificationSnapshot = null
+    _isReplying.value = false
+    _quickMenuCategory.value = QuickMenuCategory.NONE
+    notifyInteraction()
+    _isIslandHidden.value = false
+    _isOverlayExpanded.value = false
+    prioritizedOverrideType = ActivityType.CHARGING
+
+    testChargingSnapshot =
+      BatterySnapshot(
+        levelPercent = 82,
+        isCharging = true,
+        isFull = false,
+        isLow = false,
+        pluggedMode = BatteryPluggedMode.AC,
+        pluggedTypeLabel = "Pengisian Cepat AC",
+      )
+    publishState()
+
+    testChargingJob =
+      scope.launch {
+        delay(8_000L)
+        testChargingSnapshot = null
+        if (prioritizedOverrideType == ActivityType.CHARGING) {
+          prioritizedOverrideType = null
+        }
+        collapseAfterFinishingActivity()
+        publishState()
+      }
+  }
+
   override fun toggleSimulatedMediaPlayPause() {
     val current = mediaSnapshot ?: return
-    mediaSnapshot = current.copy(isPlaying = !current.isPlaying)
+    notifyInteraction()
+    val now = clockMs()
+    val updatedPos =
+      if (current.isPlaying && current.positionUpdatedElapsedMs > 0L) {
+        val elapsed = ((now - current.positionUpdatedElapsedMs).coerceAtLeast(0L) * current.playbackSpeed).toLong()
+        val raw = current.positionMs + elapsed
+        if (current.durationMs > 0L) raw.coerceAtMost(current.durationMs) else raw
+      } else {
+        current.positionMs
+      }
+    mediaSnapshot =
+      current.copy(
+        isPlaying = !current.isPlaying,
+        positionMs = updatedPos,
+        positionUpdatedElapsedMs = now,
+      )
     publishState()
   }
 
   override fun toggleSimulatedMediaFavorite() {
     val current = mediaSnapshot ?: return
+    notifyInteraction()
     mediaSnapshot = current.copy(isFavorited = !current.isFavorited)
     publishState()
   }
@@ -661,22 +899,32 @@ class LiveActivityRepository : ActivityRepository {
       }
   }
 
+  private fun isChargingPluginActive(): Boolean =
+    testChargingSnapshot != null ||
+      (chargingPluginEnabled && _batteryState.value.isCharging && !chargingDismissedForSession)
+
   private fun collapseAfterFinishingActivity() {
+    val hasActiveNotificationCard =
+      notificationSnapshot?.let { !it.compactSideOnly || it.expandedFromSideBadge } == true
     val hasActiveNonIdle =
-      callSlot != null ||
+      (callSlot != null && !isCallMinimized) ||
         prayerAlarmSlot != null ||
         lowBatteryAlertActive ||
         timerSnapshot != null ||
         stopwatchSnapshot != null ||
-        notificationSnapshot != null ||
-        chargingBannerActive ||
-        mediaSnapshot != null
+        hasActiveNotificationCard ||
+        isChargingPluginActive() ||
+        (mediaSnapshot != null && !isMediaMinimized)
     if (!hasActiveNonIdle && _quickMenuCategory.value == QuickMenuCategory.NONE) {
       _isOverlayExpanded.value = false
     }
   }
 
   private fun publishState() {
+    val hiddenMedia = mediaSnapshot != null && isMediaMinimized
+    val hiddenCall = callSlot != null && isCallMinimized
+    val sideNotification =
+      notificationSnapshot?.takeIf { it.compactSideOnly && !it.expandedFromSideBadge }
     val candidates = buildActiveCandidates()
     val primary =
       prioritizedOverrideType?.let { wanted ->
@@ -685,38 +933,86 @@ class LiveActivityRepository : ActivityRepository {
 
     if (primary == null) {
       prioritizedOverrideType = null
-      _currentActivity.value = ActivityState.Idle
+      val hiddenBadge =
+        when {
+          sideNotification != null ->
+            SecondaryActivityBadge(
+              type = ActivityType.NOTIFICATION,
+              label = sideNotification.appName,
+              packageName = sideNotification.sourcePackageName,
+            )
+          hiddenCall -> SecondaryActivityBadge(ActivityType.CALL, "Panggilan")
+          hiddenMedia -> SecondaryActivityBadge(ActivityType.MEDIA, "Musik")
+          else -> null
+        }
+      _currentActivity.value =
+        ActivityState.Idle.copy(
+          hasHiddenMedia = hiddenMedia,
+          hasHiddenCall = hiddenCall,
+          secondaryBadge = hiddenBadge,
+          eventVersion = sideNotification?.eventVersion ?: 0L,
+        )
       return
     }
 
     val secondary = candidates.firstOrNull { it.type != primary.type }
+    val notifSideBadge =
+      sideNotification
+        ?.takeIf { primary.type != ActivityType.NOTIFICATION }
+        ?.let {
+          SecondaryActivityBadge(
+            type = ActivityType.NOTIFICATION,
+            label = it.appName,
+            packageName = it.sourcePackageName,
+          )
+        }
     val badge =
-      secondary?.let {
-        SecondaryActivityBadge(
-          type = it.type,
-          label =
-            when (it.type) {
-              ActivityType.MEDIA -> "Musik"
-              ActivityType.TIMER -> it.title
-              ActivityType.STOPWATCH -> it.title
-              ActivityType.NOTIFICATION -> it.sourceAppName ?: "Notif"
-              ActivityType.CHARGING -> "${it.batteryLevel ?: _batteryState.value.levelPercent}%"
-              ActivityType.CALL -> "Panggilan"
-              ActivityType.PRAYER_ALARM -> "Shalat"
-              ActivityType.LOW_BATTERY -> "Baterai"
-              ActivityType.IDLE -> ""
-            },
-        )
+      if (notifSideBadge != null && secondary?.type != ActivityType.CALL) {
+        notifSideBadge
+      } else {
+        secondary?.let {
+          SecondaryActivityBadge(
+            type = it.type,
+            label =
+              when (it.type) {
+                ActivityType.MEDIA -> "Musik"
+                ActivityType.TIMER -> it.title
+                ActivityType.STOPWATCH -> it.title
+                ActivityType.NOTIFICATION -> it.sourceAppName ?: "Notif"
+                ActivityType.CHARGING -> "${it.batteryLevel ?: _batteryState.value.levelPercent}%"
+                ActivityType.CALL -> "Panggilan"
+                ActivityType.PRAYER_ALARM -> "Shalat"
+                ActivityType.LOW_BATTERY -> "Baterai"
+                ActivityType.IDLE -> ""
+              },
+            packageName = it.sourcePackageName,
+          )
+        }
+          ?: when {
+            hiddenCall && primary.type != ActivityType.CALL ->
+              SecondaryActivityBadge(ActivityType.CALL, "Panggilan")
+            hiddenMedia && primary.type != ActivityType.MEDIA ->
+              SecondaryActivityBadge(ActivityType.MEDIA, "Musik")
+            else -> null
+          }
       }
 
-    _currentActivity.value = primary.copy(secondaryBadge = badge)
+    _currentActivity.value =
+      primary.copy(
+        hasHiddenMedia = hiddenMedia,
+        hasHiddenCall = hiddenCall,
+        secondaryBadge = badge,
+        eventVersion = sideNotification?.eventVersion ?: primary.eventVersion,
+      )
   }
 
   private fun buildActiveCandidates(): List<ActivityState> {
     val list = mutableListOf<ActivityState>()
 
-    // Incoming notification temporarily interrupts ongoing media or call (Priority 6)
-    notificationSnapshot?.let { notification ->
+    // Incoming notification temporarily interrupts ongoing media or call (Priority 6) when not compact-side-only
+    notificationSnapshot
+      ?.takeIf { !it.compactSideOnly || it.expandedFromSideBadge }
+      ?.let { notification ->
       list.add(
         ActivityState(
           id = notification.key,
@@ -758,7 +1054,7 @@ class LiveActivityRepository : ActivityRepository {
       )
     }
 
-    callSlot?.let { call ->
+    callSlot?.takeIf { !isCallMinimized }?.let { call ->
       list.add(
         ActivityState(
           id = call.key,
@@ -890,25 +1186,37 @@ class LiveActivityRepository : ActivityRepository {
       )
     }
 
-    if (chargingBannerActive) {
-      val battery = _batteryState.value
+    val activeChargingBattery =
+      testChargingSnapshot
+        ?: _batteryState.value.takeIf {
+          chargingPluginEnabled && it.isCharging && !chargingDismissedForSession
+        }
+    if (activeChargingBattery != null) {
       list.add(
         ActivityState(
-          id = "charging_pulse",
+          id = if (testChargingSnapshot != null) "charging_preview" else "charging_live",
           type = ActivityType.CHARGING,
-          title = "Mengisi Daya ${battery.levelPercent}%",
-          subtitle = battery.pluggedTypeLabel,
-          isOngoing = false,
-          priority = 2,
-          batteryLevel = battery.levelPercent,
-          progress = (battery.levelPercent / 100f).coerceIn(0f, 1f),
+          title =
+            if (activeChargingBattery.isFull || activeChargingBattery.levelPercent >= 100) {
+              "Baterai Penuh ${activeChargingBattery.levelPercent}%"
+            } else {
+              "Mengisi Daya ${activeChargingBattery.levelPercent}%"
+            },
+          subtitle = activeChargingBattery.pluggedTypeLabel,
+          isOngoing = true,
+          priority = if (chargingPulseActive || testChargingSnapshot != null) 2 else 0,
+          batteryLevel = activeChargingBattery.levelPercent,
+          isChargingFull = activeChargingBattery.isFull || activeChargingBattery.levelPercent >= 100,
+          chargingPluggedMode = activeChargingBattery.pluggedMode,
+          progress = (activeChargingBattery.levelPercent / 100f).coerceIn(0f, 1f),
+          isTestSimulation = testChargingSnapshot != null,
           expressionOverride = ExpressionState.HAPPY,
           actions = listOf(ActivityAction(ActivityActionType.DISMISS, "Tutup")),
         )
       )
     }
 
-    mediaSnapshot?.let { media ->
+    mediaSnapshot?.takeIf { !isMediaMinimized }?.let { media ->
       list.add(
         ActivityState(
           id = "media_${media.packageName}",
@@ -917,6 +1225,10 @@ class LiveActivityRepository : ActivityRepository {
           subtitle = media.artist ?: media.appName,
           mediaArtist = media.artist,
           mediaIsPlaying = media.isPlaying,
+          mediaDurationMs = media.durationMs,
+          mediaPositionMs = media.positionMs,
+          mediaPositionUpdatedAtMs = media.positionUpdatedElapsedMs,
+          mediaPlaybackSpeed = media.playbackSpeed,
           mediaAlbumArt = media.albumArt,
           mediaHasFavoriteAction = media.hasFavoriteAction,
           mediaIsFavorited = media.isFavorited,

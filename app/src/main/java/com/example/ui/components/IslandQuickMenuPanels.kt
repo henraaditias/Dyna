@@ -31,9 +31,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Mosque
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -43,9 +45,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +84,7 @@ import java.time.format.TextStyle
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 fun quickMenuItemIcon(item: QuickMenuItem): ImageVector =
   when (item) {
@@ -93,60 +98,136 @@ fun quickMenuItemIcon(item: QuickMenuItem): ImageVector =
     QuickMenuItem.HIDE_ISLAND -> Icons.Filled.VisibilityOff
   }
 
+private sealed interface DockActionEntry {
+  val label: String
+  val icon: ImageVector
+  val testTag: String
+
+  data class StandardItem(val item: QuickMenuItem) : DockActionEntry {
+    override val label: String = item.label
+    override val icon: ImageVector = quickMenuItemIcon(item)
+    override val testTag: String = "quick_menu_item_${item.name.lowercase()}"
+  }
+
+  data object RestoreCall : DockActionEntry {
+    override val label: String = "Panggilan"
+    override val icon: ImageVector = Icons.Filled.Call
+    override val testTag: String = "quick_menu_restore_call"
+  }
+
+  data object RestoreMedia : DockActionEntry {
+    override val label: String = "Musik"
+    override val icon: ImageVector = Icons.Filled.MusicNote
+    override val testTag: String = "quick_menu_restore_media"
+  }
+}
+
 @Composable
 fun BelowIslandIconMenuDock(
   items: List<QuickMenuItem>,
   bgColor: Color,
   fgColor: Color,
   accentColor: Color,
+  surfaceColor: Color = DynaPalette.IslandSurface,
+  borderColor: Color = DynaPalette.IslandBorder,
+  iconColor: Color = DynaPalette.IslandTextSecondary,
   onSelectItem: (QuickMenuItem) -> Unit,
   modifier: Modifier = Modifier,
+  hasHiddenMedia: Boolean = false,
+  hasHiddenCall: Boolean = false,
+  onRestoreMedia: () -> Unit = {},
+  onRestoreCall: () -> Unit = {},
 ) {
   val resolvedItems = items.ifEmpty { QuickMenuItem.defaultItems }
+  val dockEntries =
+    remember(resolvedItems, hasHiddenCall, hasHiddenMedia) {
+      buildList<DockActionEntry> {
+        if (hasHiddenCall) add(DockActionEntry.RestoreCall)
+        if (hasHiddenMedia) add(DockActionEntry.RestoreMedia)
+        resolvedItems.forEach { add(DockActionEntry.StandardItem(it)) }
+      }
+    }
+  val pages = remember(dockEntries) { dockEntries.chunked(5) }
+  val pagerState = rememberPagerState(pageCount = { pages.size })
+  val firstPageCount = pages.firstOrNull()?.size?.coerceIn(1, 5) ?: 1
+  val dockWidth = (firstPageCount * 48 + (firstPageCount - 1).coerceAtLeast(0) * 2).dp
+
   Surface(
     modifier = modifier.testTag("quick_menu_dock"),
     shape = RoundedCornerShape(24.dp),
     color = bgColor.copy(alpha = 0.96f),
-    border = BorderStroke(1.dp, DynaPalette.IslandBorder),
+    border = BorderStroke(1.dp, borderColor),
   ) {
     Column(
       modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-      resolvedItems.chunked(5).forEach { rowItems ->
+      HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.width(dockWidth).testTag("quick_menu_pager"),
+      ) { pageIdx ->
+        val pageItems = pages[pageIdx]
         Row(
-          horizontalArrangement = Arrangement.spacedBy(2.dp),
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.Start),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          rowItems.forEach { item ->
+          pageItems.forEach { entry ->
             val iconTint =
-              if (item == QuickMenuItem.HIDE_ISLAND) DynaPalette.IslandTextSecondary
-              else accentColor
+              when (entry) {
+                is DockActionEntry.RestoreCall -> DynaPalette.IslandIndicatorLive
+                is DockActionEntry.StandardItem if entry.item == QuickMenuItem.HIDE_ISLAND -> iconColor
+                else -> accentColor
+              }
             Box(
               modifier =
                 Modifier.size(48.dp)
                   .clip(CircleShape)
-                  .clickable { onSelectItem(item) }
-                  .testTag("quick_menu_item_${item.name.lowercase()}"),
+                  .clickable {
+                    when (entry) {
+                      is DockActionEntry.StandardItem -> onSelectItem(entry.item)
+                      is DockActionEntry.RestoreCall -> onRestoreCall()
+                      is DockActionEntry.RestoreMedia -> onRestoreMedia()
+                    }
+                  }
+                  .testTag(entry.testTag),
               contentAlignment = Alignment.Center,
             ) {
               Box(
                 modifier =
                   Modifier.size(34.dp)
                     .clip(CircleShape)
-                    .background(DynaPalette.IslandSurface)
-                    .border(1.dp, DynaPalette.IslandBorder, CircleShape),
+                    .background(surfaceColor)
+                    .border(1.dp, borderColor, CircleShape),
                 contentAlignment = Alignment.Center,
               ) {
                 Icon(
-                  imageVector = quickMenuItemIcon(item),
-                  contentDescription = item.label,
+                  imageVector = entry.icon,
+                  contentDescription = entry.label,
                   tint = iconTint,
                   modifier = Modifier.size(17.dp),
                 )
               }
             }
+          }
+        }
+      }
+
+      if (pages.size > 1) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.padding(bottom = 2.dp),
+        ) {
+          repeat(pages.size) { idx ->
+            val active = pagerState.currentPage == idx
+            Box(
+              modifier =
+                Modifier.size(if (active) 5.dp else 4.dp)
+                  .clip(CircleShape)
+                  .background(if (active) accentColor else iconColor.copy(alpha = 0.45f))
+            )
           }
         }
       }
@@ -165,8 +246,12 @@ fun IdleQuickCategoryPanel(
   appIconProvider: (String) -> Bitmap? = { null },
   language: AppLanguage = AppLanguage.ID,
   hideTopDotEnabled: Boolean = true,
+  bgColor: Color = DynaPalette.IslandBg,
   fgColor: Color,
   accentColor: Color,
+  iconColor: Color = DynaPalette.IslandTextSecondary,
+  surfaceColor: Color = DynaPalette.IslandSurface,
+  borderColor: Color = DynaPalette.IslandBorder,
   onSelectCategory: (QuickMenuCategory) -> Unit,
   onCollapse: () -> Unit,
   onHideIsland: () -> Unit,
@@ -233,7 +318,7 @@ fun IdleQuickCategoryPanel(
             Icon(
               imageVector = Icons.Filled.VisibilityOff,
               contentDescription = LocalDynaStrings.current.pillHideIsland,
-              tint = DynaPalette.IslandTextSecondary,
+              tint = iconColor,
               modifier = Modifier.size(17.dp),
             )
           }
@@ -249,7 +334,7 @@ fun IdleQuickCategoryPanel(
           Icon(
             imageVector = Icons.Filled.Close,
             contentDescription = LocalDynaStrings.current.closeAction,
-            tint = DynaPalette.IslandTextSecondary,
+            tint = iconColor,
             modifier = Modifier.size(18.dp),
           )
         }
@@ -261,8 +346,12 @@ fun IdleQuickCategoryPanel(
     when (category) {
       QuickMenuCategory.CALENDAR ->
         IslandCalendarContent(
+          bgColor = bgColor,
           fgColor = fgColor,
           accentColor = accentColor,
+          iconColor = iconColor,
+          surfaceColor = surfaceColor,
+          borderColor = borderColor,
           language = language,
           onOpenCalendarDate = onOpenCalendarDate,
         )
@@ -271,6 +360,9 @@ fun IdleQuickCategoryPanel(
           weather = weather,
           fgColor = fgColor,
           accentColor = accentColor,
+          iconColor = iconColor,
+          surfaceColor = surfaceColor,
+          borderColor = borderColor,
           onRefreshWeather = onRefreshWeather,
         )
       QuickMenuCategory.PRAYER ->
@@ -278,12 +370,19 @@ fun IdleQuickCategoryPanel(
           schedule = prayerSchedule,
           fgColor = fgColor,
           accentColor = accentColor,
+          iconColor = iconColor,
+          surfaceColor = surfaceColor,
+          borderColor = borderColor,
         )
       QuickMenuCategory.SHORTCUTS ->
         IslandShortcutsContent(
           shortcuts = shortcutSlots.filterNotNull(),
           appIconProvider = appIconProvider,
+          bgColor = bgColor,
           fgColor = fgColor,
+          iconColor = iconColor,
+          surfaceColor = surfaceColor,
+          borderColor = borderColor,
           onLaunchShortcut = onLaunchShortcut,
           onOpenShortcutsSettings = onOpenShortcutsSettings,
         )
@@ -294,6 +393,8 @@ fun IdleQuickCategoryPanel(
           hideTopDotEnabled = hideTopDotEnabled,
           fgColor = fgColor,
           accentColor = accentColor,
+          surfaceColor = surfaceColor,
+          borderColor = borderColor,
           onSelectExpression = onSelectExpression,
           onSelectIdleMode = onSelectIdleMode,
           onSelectIdlePlacement = onSelectIdlePlacement,
@@ -307,22 +408,45 @@ fun IdleQuickCategoryPanel(
 
 @Composable
 private fun IslandCalendarContent(
+  bgColor: Color,
   fgColor: Color,
   accentColor: Color,
+  iconColor: Color,
+  surfaceColor: Color,
+  borderColor: Color,
   language: AppLanguage,
   onOpenCalendarDate: (LocalDate) -> Unit,
 ) {
   val strings = LocalDynaStrings.current
   val today = remember { LocalDate.now() }
+  val baseWeekStart = remember(today) { today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY)) }
+  val basePage = 520
+  val pagerState = rememberPagerState(initialPage = basePage, pageCount = { basePage * 2 + 1 })
   var focusedDate by remember { mutableStateOf(today) }
+  val coroutineScope = rememberCoroutineScope()
+
+  LaunchedEffect(pagerState.currentPage) {
+    val pageWeekStart = baseWeekStart.plusWeeks((pagerState.currentPage - basePage).toLong())
+    val curWeekStart = focusedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+    if (pageWeekStart != curWeekStart) {
+      val dayOffset = (focusedDate.toEpochDay() - curWeekStart.toEpochDay()).coerceIn(0L, 6L)
+      focusedDate = pageWeekStart.plusDays(dayOffset)
+    }
+  }
+
+  fun jumpToDate(target: LocalDate) {
+    focusedDate = target
+    val targetWeekStart = target.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+    val weekDelta = ((targetWeekStart.toEpochDay() - baseWeekStart.toEpochDay()) / 7L).toInt()
+    val targetPage = (basePage + weekDelta).coerceIn(0, basePage * 2)
+    if (pagerState.currentPage != targetPage) {
+      coroutineScope.launch { pagerState.animateScrollToPage(targetPage) }
+    }
+  }
 
   val locale = if (language == AppLanguage.ID) Locale("id", "ID") else Locale.ENGLISH
   val monthLabel = focusedDate.month.getDisplayName(TextStyle.FULL, locale).uppercase()
   val shortMonth = focusedDate.month.getDisplayName(TextStyle.SHORT, locale).uppercase()
-
-  // Weekly strip: Sunday (Su) -> Saturday (Sa)
-  val weekStart = focusedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
-  val weekDays = List(7) { offset -> weekStart.plusDays(offset.toLong()) }
   val dayHeaders = listOf("Su", "Mo", "Tu", "We", "Th", "Fr", "Sa")
 
   Column(modifier = Modifier.fillMaxWidth()) {
@@ -336,31 +460,74 @@ private fun IslandCalendarContent(
         style = DynaMonoTypography.LabelMono.copy(fontSize = 11.sp),
         color = fgColor,
       )
-      if (focusedDate != today) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (focusedDate != today) {
+          Surface(
+            modifier =
+              Modifier.clip(CircleShape).clickable { jumpToDate(today) },
+            shape = CircleShape,
+            color = surfaceColor,
+            border = BorderStroke(1.dp, borderColor),
+          ) {
+            Text(
+              text = if (language == AppLanguage.ID) "Hari Ini" else "Today",
+              style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+              color = fgColor,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+          }
+        }
         Surface(
           modifier =
-            Modifier.clip(CircleShape).clickable { focusedDate = today },
+            Modifier.size(32.dp)
+              .clip(CircleShape)
+              .clickable { jumpToDate(focusedDate.minusWeeks(1)) }
+              .testTag("calendar_prev_week"),
           shape = CircleShape,
-          color = DynaPalette.IslandSurface,
-          border = BorderStroke(1.dp, DynaPalette.IslandBorder),
+          color = surfaceColor,
+          border = BorderStroke(1.dp, borderColor),
         ) {
-          Text(
-            text = if (language == AppLanguage.ID) "Hari Ini" else "Today",
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-            color = fgColor,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-          )
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+              contentDescription = strings.pillCalendarWeekPrev,
+              tint = accentColor,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+        }
+        Surface(
+          modifier =
+            Modifier.size(32.dp)
+              .clip(CircleShape)
+              .clickable { jumpToDate(focusedDate.plusWeeks(1)) }
+              .testTag("calendar_next_week"),
+          shape = CircleShape,
+          color = surfaceColor,
+          border = BorderStroke(1.dp, borderColor),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+              contentDescription = strings.pillCalendarWeekNext,
+              tint = accentColor,
+              modifier = Modifier.size(16.dp),
+            )
+          }
         }
       }
     }
 
-    Spacer(modifier = Modifier.height(10.dp))
+    Spacer(modifier = Modifier.height(8.dp))
 
     Surface(
       modifier = Modifier.fillMaxWidth(),
       shape = RoundedCornerShape(16.dp),
-      color = DynaPalette.IslandSurface,
-      border = BorderStroke(1.dp, DynaPalette.IslandBorder),
+      color = surfaceColor,
+      border = BorderStroke(1.dp, borderColor),
     ) {
       Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
         Row(modifier = Modifier.fillMaxWidth()) {
@@ -368,7 +535,7 @@ private fun IslandCalendarContent(
             Text(
               text = d,
               style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
-              color = DynaPalette.IslandTextSecondary,
+              color = iconColor,
               textAlign = TextAlign.Center,
               modifier = Modifier.weight(1f),
             )
@@ -377,36 +544,48 @@ private fun IslandCalendarContent(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-          weekDays.forEach { date ->
-            val isActive = date == focusedDate || date == today && focusedDate == today
-            Box(
-              modifier =
-                Modifier.weight(1f)
-                  .heightIn(min = 38.dp)
-                  .clickable {
-                    focusedDate = date
-                    onOpenCalendarDate(date)
-                  }
-                  .testTag("calendar_day_${date.dayOfMonth}"),
-              contentAlignment = Alignment.Center,
-            ) {
+        HorizontalPager(
+          state = pagerState,
+          modifier = Modifier.fillMaxWidth().testTag("calendar_week_pager"),
+        ) { pageIdx ->
+          val pageWeekStart = baseWeekStart.plusWeeks((pageIdx - basePage).toLong())
+          val weekDays = List(7) { offset -> pageWeekStart.plusDays(offset.toLong()) }
+          Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            weekDays.forEach { date ->
+              val isActive = date == focusedDate || (date == today && focusedDate == today)
+              val isToday = date == today
               Box(
                 modifier =
-                  Modifier.size(32.dp)
-                    .clip(CircleShape)
-                    .background(if (isActive) DynaPalette.IslandTextPrimary else Color.Transparent),
+                  Modifier.weight(1f)
+                    .heightIn(min = 38.dp)
+                    .clickable {
+                      focusedDate = date
+                      onOpenCalendarDate(date)
+                    }
+                    .testTag("calendar_day_${date.dayOfMonth}"),
                 contentAlignment = Alignment.Center,
               ) {
-                Text(
-                  text = date.dayOfMonth.toString(),
-                  style =
-                    DynaMonoTypography.LabelMono.copy(
-                      fontSize = 12.sp,
-                      fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                    ),
-                  color = if (isActive) DynaPalette.IslandBg else fgColor,
-                )
+                Box(
+                  modifier =
+                    Modifier.size(32.dp)
+                      .clip(CircleShape)
+                      .background(if (isActive) accentColor else Color.Transparent)
+                      .then(
+                        if (!isActive && isToday) Modifier.border(1.dp, accentColor, CircleShape)
+                        else Modifier
+                      ),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = date.dayOfMonth.toString(),
+                    style =
+                      DynaMonoTypography.LabelMono.copy(
+                        fontSize = 12.sp,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                      ),
+                    color = if (isActive) bgColor else fgColor,
+                  )
+                }
               }
             }
           }
@@ -423,10 +602,12 @@ private fun IslandCalendarContent(
     ) {
       CalendarStepControl(
         label = shortMonth,
-        onPrev = { focusedDate = focusedDate.minusMonths(1) },
-        onNext = { focusedDate = focusedDate.plusMonths(1) },
+        onPrev = { jumpToDate(focusedDate.minusMonths(1)) },
+        onNext = { jumpToDate(focusedDate.plusMonths(1)) },
         fgColor = fgColor,
         accentColor = accentColor,
+        surfaceColor = surfaceColor,
+        borderColor = borderColor,
         prevCd = strings.pillCalendarMonthPrev,
         nextCd = strings.pillCalendarMonthNext,
         prevTag = "calendar_prev_month",
@@ -435,10 +616,12 @@ private fun IslandCalendarContent(
       )
       CalendarStepControl(
         label = focusedDate.year.toString(),
-        onPrev = { focusedDate = focusedDate.minusYears(1) },
-        onNext = { focusedDate = focusedDate.plusYears(1) },
+        onPrev = { jumpToDate(focusedDate.minusYears(1)) },
+        onNext = { jumpToDate(focusedDate.plusYears(1)) },
         fgColor = fgColor,
         accentColor = accentColor,
+        surfaceColor = surfaceColor,
+        borderColor = borderColor,
         prevCd = strings.pillCalendarYearPrev,
         nextCd = strings.pillCalendarYearNext,
         prevTag = "calendar_prev_year",
@@ -456,6 +639,8 @@ private fun CalendarStepControl(
   onNext: () -> Unit,
   fgColor: Color,
   accentColor: Color,
+  surfaceColor: Color,
+  borderColor: Color,
   prevCd: String,
   nextCd: String,
   prevTag: String,
@@ -465,8 +650,8 @@ private fun CalendarStepControl(
   Surface(
     modifier = modifier.heightIn(min = 48.dp),
     shape = RoundedCornerShape(12.dp),
-    color = DynaPalette.IslandSurface,
-    border = BorderStroke(1.dp, DynaPalette.IslandBorder),
+    color = surfaceColor,
+    border = BorderStroke(1.dp, borderColor),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -512,6 +697,9 @@ private fun IslandWeatherContent(
   weather: WeatherSnapshot,
   fgColor: Color,
   accentColor: Color,
+  iconColor: Color,
+  surfaceColor: Color,
+  borderColor: Color,
   onRefreshWeather: () -> Unit,
 ) {
   val strings = LocalDynaStrings.current
@@ -524,7 +712,7 @@ private fun IslandWeatherContent(
       Text(
         text = weather.cityName.uppercase(),
         style = DynaMonoTypography.LabelMono,
-        color = DynaPalette.IslandTextSecondary,
+        color = iconColor,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
@@ -544,7 +732,7 @@ private fun IslandWeatherContent(
               weather.windKmh?.let { append(" • ${it.roundToInt()} km/j") }
             },
         style = MaterialTheme.typography.bodySmall,
-        color = DynaPalette.IslandTextSecondary,
+        color = iconColor,
         maxLines = 2,
       )
     }
@@ -553,8 +741,8 @@ private fun IslandWeatherContent(
       modifier =
         Modifier.size(48.dp)
           .clip(CircleShape)
-          .background(DynaPalette.IslandSurface)
-          .border(1.dp, DynaPalette.IslandBorder, CircleShape)
+          .background(surfaceColor)
+          .border(1.dp, borderColor, CircleShape)
           .clickable(onClick = onRefreshWeather)
           .testTag("pill_weather_refresh"),
       contentAlignment = Alignment.Center,
@@ -574,6 +762,9 @@ private fun IslandPrayerContent(
   schedule: PrayerSchedule,
   fgColor: Color,
   accentColor: Color,
+  iconColor: Color,
+  surfaceColor: Color,
+  borderColor: Color,
 ) {
   Column(modifier = Modifier.fillMaxWidth()) {
     Row(
@@ -584,7 +775,7 @@ private fun IslandPrayerContent(
       Text(
         text = "${schedule.cityName.uppercase()} • ${schedule.dateLabel}",
         style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
-        color = DynaPalette.IslandTextSecondary,
+        color = iconColor,
       )
       schedule.nextPrayer?.let { next ->
         Text(
@@ -601,11 +792,11 @@ private fun IslandPrayerContent(
         Surface(
           modifier = Modifier.weight(1f),
           shape = RoundedCornerShape(10.dp),
-          color = DynaPalette.IslandSurface,
+          color = surfaceColor,
           border =
             BorderStroke(
               1.dp,
-              if (isNext) accentColor else DynaPalette.IslandBorder,
+              if (isNext) accentColor else borderColor,
             ),
         ) {
           Column(
@@ -615,7 +806,7 @@ private fun IslandPrayerContent(
             Text(
               text = entry.name.label.take(3).uppercase(),
               style = DynaMonoTypography.LabelMono.copy(fontSize = 9.sp),
-              color = if (isNext) fgColor else DynaPalette.IslandTextSecondary,
+              color = if (isNext) fgColor else iconColor,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
@@ -634,7 +825,11 @@ private fun IslandPrayerContent(
 private fun IslandShortcutsContent(
   shortcuts: List<ShortcutAppItem>,
   appIconProvider: (String) -> Bitmap?,
+  bgColor: Color,
   fgColor: Color,
+  iconColor: Color,
+  surfaceColor: Color,
+  borderColor: Color,
   onLaunchShortcut: (String) -> Unit,
   onOpenShortcutsSettings: () -> Unit,
 ) {
@@ -649,7 +844,7 @@ private fun IslandShortcutsContent(
       Text(
         text = strings.pillShortcutsEmpty,
         style = MaterialTheme.typography.bodySmall,
-        color = DynaPalette.IslandTextSecondary,
+        color = iconColor,
         textAlign = TextAlign.Center,
       )
       Surface(
@@ -659,8 +854,8 @@ private fun IslandShortcutsContent(
             .clickable(onClick = onOpenShortcutsSettings)
             .testTag("pill_open_shortcuts_settings"),
         shape = RoundedCornerShape(12.dp),
-        color = DynaPalette.IslandSurface,
-        border = BorderStroke(1.dp, DynaPalette.IslandBorder),
+        color = surfaceColor,
+        border = BorderStroke(1.dp, borderColor),
       ) {
         Row(
           modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -710,8 +905,8 @@ private fun IslandShortcutsContent(
                   modifier =
                     Modifier.weight(1f)
                       .clip(RoundedCornerShape(12.dp))
-                      .background(DynaPalette.IslandSurface)
-                      .border(1.dp, DynaPalette.IslandBorder, RoundedCornerShape(12.dp))
+                      .background(surfaceColor)
+                      .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                       .clickable { onLaunchShortcut(item.packageName) }
                       .padding(vertical = 8.dp, horizontal = 4.dp)
                       .testTag("pill_shortcut_item_${item.packageName}"),
@@ -729,7 +924,7 @@ private fun IslandShortcutsContent(
                       modifier =
                         Modifier.size(28.dp)
                           .clip(RoundedCornerShape(8.dp))
-                          .background(DynaPalette.IslandBg),
+                          .background(bgColor),
                       contentAlignment = Alignment.Center,
                     ) {
                       Icon(
@@ -773,7 +968,7 @@ private fun IslandShortcutsContent(
                 .size(if (active) 6.dp else 5.dp)
                 .clip(CircleShape)
                 .background(
-                  if (active) fgColor else DynaPalette.IslandTextSecondary.copy(alpha = 0.4f)
+                  if (active) fgColor else iconColor.copy(alpha = 0.4f)
                 )
           )
         }
@@ -789,6 +984,8 @@ private fun IslandMoodPickerContent(
   hideTopDotEnabled: Boolean,
   fgColor: Color,
   accentColor: Color,
+  surfaceColor: Color,
+  borderColor: Color,
   onSelectExpression: (ExpressionState) -> Unit,
   onSelectIdleMode: (IdleDisplayMode) -> Unit,
   onSelectIdlePlacement: (IdlePlacement) -> Unit,
@@ -820,10 +1017,10 @@ private fun IslandMoodPickerContent(
           modifier =
             Modifier.size(48.dp)
               .clip(RoundedCornerShape(12.dp))
-              .background(DynaPalette.IslandSurface)
+              .background(surfaceColor)
               .border(
                 1.dp,
-                if (selected) accentColor else DynaPalette.IslandBorder,
+                if (selected) accentColor else borderColor,
                 RoundedCornerShape(12.dp),
               )
               .clickable { onSelectExpression(mood) }
@@ -851,8 +1048,8 @@ private fun IslandMoodPickerContent(
               .clip(RoundedCornerShape(10.dp))
               .clickable { onSelectIdleMode(mode) },
           shape = RoundedCornerShape(10.dp),
-          color = DynaPalette.IslandSurface,
-          border = BorderStroke(1.dp, if (selected) accentColor else DynaPalette.IslandBorder),
+          color = surfaceColor,
+          border = BorderStroke(1.dp, if (selected) accentColor else borderColor),
         ) {
           Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
             Text(
@@ -877,8 +1074,8 @@ private fun IslandMoodPickerContent(
               .clip(RoundedCornerShape(10.dp))
               .clickable { onSelectIdlePlacement(placement) },
           shape = RoundedCornerShape(10.dp),
-          color = DynaPalette.IslandSurface,
-          border = BorderStroke(1.dp, if (selected) accentColor else DynaPalette.IslandBorder),
+          color = surfaceColor,
+          border = BorderStroke(1.dp, if (selected) accentColor else borderColor),
         ) {
           Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
             Text(
@@ -899,8 +1096,8 @@ private fun IslandMoodPickerContent(
               .clickable(onClick = onHideIsland)
               .testTag("pill_hide_island_button"),
           shape = RoundedCornerShape(10.dp),
-          color = DynaPalette.IslandSurface,
-          border = BorderStroke(1.dp, DynaPalette.IslandBorder),
+          color = surfaceColor,
+          border = BorderStroke(1.dp, borderColor),
         ) {
           Row(
             modifier = Modifier.padding(horizontal = 6.dp),

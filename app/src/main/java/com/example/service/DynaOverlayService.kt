@@ -7,13 +7,16 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -22,10 +25,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.domain.model.ActivityType
 import com.example.domain.model.IdlePlacement
-import com.example.domain.model.QuickMenuCategory
-import java.time.Duration
-import java.time.LocalDate
-import java.time.LocalDateTime
+import com.example.platform.notifications.DynaNotificationListenerService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,7 +34,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class DynaOverlayService : Service() {
@@ -42,7 +41,6 @@ class DynaOverlayService : Service() {
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private var autoCollapseJob: Job? = null
   private var autoDimJob: Job? = null
-  private var midnightPurgeJob: Job? = null
   private var systemEventsReceiver: BroadcastReceiver? = null
 
   override fun onCreate() {
@@ -69,12 +67,13 @@ class DynaOverlayService : Service() {
 
     syncDeviceState()
     registerSystemEventsReceiver()
-    scheduleMidnightHistoryPurge()
 
     container.batteryMonitor.start()
     container.weatherAndPrayerProvider.refreshSchedule()
+    container.mediaSessionMonitor.start(
+      ComponentName(this, DynaNotificationListenerService::class.java)
+    )
     serviceScope.launch {
-      container.notificationHistoryRepository.purgeIfDayChangedOrRebooted()
       container.weatherAndPrayerProvider.refreshWeather(force = false)
     }
     container.overlayWindowController.attachIfPermitted(topOffsetDp = 10f, horizontalOffsetDp = 0f)
@@ -100,12 +99,14 @@ class DynaOverlayService : Service() {
           }
           val effectiveTopOffset =
             when {
-              hidden -> 0f
-              settings.appearance.idlePlacement == IdlePlacement.FIXED_TOP -> 0f
+              hidden -> settings.appearance.hiddenOffsetY.coerceIn(0f, 140f)
+              settings.appearance.idlePlacement == IdlePlacement.FIXED_TOP ->
+                if (settings.appearance.punchHoleModeEnabled) 4f else 0f
               else -> settings.appearance.topOffsetDp
             }
           val effectiveHorizontalOffset =
-            if (hidden) 0f else settings.appearance.horizontalOffsetDp
+            if (hidden) settings.appearance.hiddenOffsetX.coerceIn(-160f, 160f)
+            else settings.appearance.horizontalOffsetDp
           container.overlayWindowController.attachIfPermitted(
             topOffsetDp = effectiveTopOffset,
             horizontalOffsetDp = effectiveHorizontalOffset,
@@ -127,31 +128,52 @@ class DynaOverlayService : Service() {
         }
     }
 
-    // Auto-finish notifications directly back to Idle unless user is actively replying
+    // Actively mirror system microphone mute changes while a real VoIP/WhatsApp call is active
+    serviceScope.launch {
+      container.activityRepository.currentActivity.collectLatest { activity ->
+        if (activity.type == ActivityType.CALL && !activity.isTestSimulation) {
+          val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+          while (true) {
+            if (audioManager != null) {
+              val isMuted = runCatching { audioManager.isMicrophoneMute }.getOrDefault(false)
+              container.activityRepository.syncCallMuteFromSystem(isMuted)
+            }
+            delay(900L)
+          }
+        }
+      }
+    }
+
+    // Auto-finish notifications directly back to Idle unless user is actively replying;
+    // reset dim timer on any user interaction and keep Idle quick menu open until user closes/taps outside.
     serviceScope.launch {
       combine(
-          container.settingsRepository.settings,
-          container.activityRepository.currentActivity,
-          container.activityRepository.isReplying,
-          container.activityRepository.isOverlayExpanded,
-          container.activityRepository.quickMenuCategory,
-        ) { settings, activity, isReplying, expanded, quickCategory ->
-          TimeoutObservation(
-            autoSeconds = settings.appearance.autoCollapseSeconds,
-            autoDimEnabled = settings.appearance.autoDimEnabled,
-            autoDimDelaySeconds = settings.appearance.autoDimDelaySeconds,
-            activityType = activity.type,
-            activityId = activity.id,
-            eventVersion = activity.eventVersion,
-            isReplying = isReplying,
-            expanded = expanded,
-            quickCategory = quickCategory,
-          )
-        }
+          combine(
+            container.settingsRepository.settings,
+            container.activityRepository.currentActivity,
+            container.activityRepository.isReplying,
+            container.activityRepository.isOverlayExpanded,
+          ) { settings, activity, isReplying, expanded ->
+            TimeoutObservation(
+              autoSeconds = settings.appearance.autoCollapseSeconds,
+              autoDimEnabled = settings.appearance.autoDimEnabled,
+              autoDimDelaySeconds = settings.appearance.autoDimDelaySeconds,
+              activityType = activity.type,
+              activityId = activity.id,
+              secondaryBadgeType = activity.secondaryBadge?.type,
+              eventVersion = activity.eventVersion,
+              isReplying = isReplying,
+              expanded = expanded,
+              interactionTick = 0L,
+            )
+          },
+          container.activityRepository.interactionTick,
+        ) { obs, tick -> obs.copy(interactionTick = tick) }
         .collectLatest { obs ->
           autoCollapseJob?.cancel()
           autoDimJob?.cancel()
 
+          val hasSideNotifBadge = obs.secondaryBadgeType == ActivityType.NOTIFICATION
           if (obs.autoSeconds > 0 && obs.activityType == ActivityType.NOTIFICATION && !obs.isReplying) {
             autoCollapseJob =
               launch {
@@ -159,16 +181,11 @@ class DynaOverlayService : Service() {
                 container.notificationReplyManager.remove(obs.activityId)
                 container.activityRepository.dismissActiveNotification()
               }
-          } else if (
-            obs.autoSeconds > 0 &&
-              obs.activityType == ActivityType.IDLE &&
-              obs.expanded &&
-              obs.quickCategory != QuickMenuCategory.NONE
-          ) {
+          } else if (obs.autoSeconds > 0 && hasSideNotifBadge && !obs.isReplying) {
             autoCollapseJob =
               launch {
-                delay((obs.autoSeconds.coerceAtLeast(8)) * 1000L)
-                container.activityRepository.setOverlayExpanded(false)
+                delay(maxOf(obs.autoSeconds * 2, 12) * 1000L)
+                container.activityRepository.dismissActiveNotification()
               }
           }
 
@@ -196,10 +213,15 @@ class DynaOverlayService : Service() {
     )
   }
 
-  private fun syncDeviceState() {
+  private fun syncDeviceState(assumeUnlocked: Boolean = false) {
     val container = (application as DynaApplication).container
     val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-    container.activityRepository.setDeviceLocked(keyguard?.isKeyguardLocked == true)
+    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val isInteractive = powerManager?.isInteractive != false
+    val isLocked =
+      if (assumeUnlocked) !isInteractive
+      else !isInteractive || keyguard?.isKeyguardLocked == true
+    container.activityRepository.setDeviceLocked(isLocked)
     container.activityRepository.setLandscape(
       resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     )
@@ -212,15 +234,28 @@ class DynaOverlayService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
           when (intent?.action) {
             Intent.ACTION_SCREEN_OFF -> container.activityRepository.setDeviceLocked(true)
-            Intent.ACTION_USER_PRESENT -> {
-              val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-              container.activityRepository.setDeviceLocked(keyguard?.isKeyguardLocked == true)
+            Intent.ACTION_SCREEN_ON,
+            Intent.ACTION_USER_PRESENT,
+            Intent.ACTION_DREAMING_STOPPED -> {
+              syncDeviceState(assumeUnlocked = intent.action == Intent.ACTION_USER_PRESENT)
+              if (!container.activityRepository.isDeviceLocked.value) {
+                if (!container.overlayWindowController.isAttached.value) {
+                  container.overlayWindowController.attachIfPermitted(
+                    topOffsetDp = 10f,
+                    horizontalOffsetDp = 0f,
+                  )
+                }
+                container.overlayWindowController.setVisible(true)
+                container.activityRepository.notifyInteraction()
+                container.mediaSessionMonitor.refreshSessions()
+                container.weatherAndPrayerProvider.refreshSchedule()
+              }
             }
-            Intent.ACTION_DATE_CHANGED,
-            Intent.ACTION_TIME_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED -> {
-              serviceScope.launch {
-                container.notificationHistoryRepository.purgeIfDayChangedOrRebooted()
+            AudioManager.ACTION_MICROPHONE_MUTE_CHANGED -> {
+              val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+              if (audioManager != null) {
+                val isMuted = runCatching { audioManager.isMicrophoneMute }.getOrDefault(false)
+                container.activityRepository.syncCallMuteFromSystem(isMuted)
               }
             }
           }
@@ -228,29 +263,16 @@ class DynaOverlayService : Service() {
       }
     val filter =
       IntentFilter().apply {
+        addAction(Intent.ACTION_SCREEN_ON)
         addAction(Intent.ACTION_SCREEN_OFF)
         addAction(Intent.ACTION_USER_PRESENT)
-        addAction(Intent.ACTION_DATE_CHANGED)
-        addAction(Intent.ACTION_TIME_CHANGED)
-        addAction(Intent.ACTION_TIMEZONE_CHANGED)
-      }
-    ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-    systemEventsReceiver = receiver
-  }
-
-  private fun scheduleMidnightHistoryPurge() {
-    val container = (application as DynaApplication).container
-    midnightPurgeJob?.cancel()
-    midnightPurgeJob =
-      serviceScope.launch {
-        while (isActive) {
-          val now = LocalDateTime.now()
-          val nextMidnight = LocalDate.now().plusDays(1).atStartOfDay().plusSeconds(2)
-          val waitMs = Duration.between(now, nextMidnight).toMillis().coerceAtLeast(10_000L)
-          delay(waitMs)
-          container.notificationHistoryRepository.purgeIfDayChangedOrRebooted()
+        addAction(Intent.ACTION_DREAMING_STOPPED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
         }
       }
+    ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+    systemEventsReceiver = receiver
   }
 
   private data class TimeoutObservation(
@@ -259,10 +281,11 @@ class DynaOverlayService : Service() {
     val autoDimDelaySeconds: Int,
     val activityType: ActivityType,
     val activityId: String,
+    val secondaryBadgeType: ActivityType?,
     val eventVersion: Long,
     val isReplying: Boolean,
     val expanded: Boolean,
-    val quickCategory: QuickMenuCategory,
+    val interactionTick: Long,
   )
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -281,17 +304,21 @@ class DynaOverlayService : Service() {
       return START_NOT_STICKY
     }
 
+    val container = (application as DynaApplication).container
+    syncDeviceState()
+    container.mediaSessionMonitor.refreshSessions()
+
     return START_STICKY
   }
 
   override fun onDestroy() {
     autoCollapseJob?.cancel()
     autoDimJob?.cancel()
-    midnightPurgeJob?.cancel()
     systemEventsReceiver?.let { runCatching { unregisterReceiver(it) } }
     systemEventsReceiver = null
     val container = (application as DynaApplication).container
     container.batteryMonitor.stop()
+    container.mediaSessionMonitor.stop()
     container.overlayWindowController.detach()
     serviceScope.cancel()
     super.onDestroy()

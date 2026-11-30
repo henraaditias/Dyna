@@ -56,12 +56,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import com.example.domain.model.ActivityActionType
 import com.example.domain.model.ActivityState
 import com.example.domain.model.ActivityType
+import com.example.domain.model.BatteryPluggedMode
 import com.example.ui.theme.DynaMonoTypography
 import com.example.ui.theme.DynaPalette
 import com.example.ui.theme.LocalDynaStrings
@@ -89,9 +93,12 @@ import com.example.ui.theme.LocalDynaStrings
 @Composable
 fun ExpandedNotificationContent(
   activity: ActivityState,
+  bgColor: Color = DynaPalette.IslandBg,
   fgColor: Color,
   accentColor: Color,
   iconColor: Color,
+  surfaceColor: Color = DynaPalette.IslandSurface,
+  borderColor: Color = DynaPalette.IslandBorder,
   showNotificationPreview: Boolean,
   isReplying: Boolean,
   onCollapse: () -> Unit,
@@ -114,8 +121,8 @@ fun ExpandedNotificationContent(
           modifier =
             Modifier.size(34.dp)
               .clip(RoundedCornerShape(10.dp))
-              .background(DynaPalette.IslandSurface)
-              .border(1.dp, DynaPalette.IslandBorder, RoundedCornerShape(10.dp)),
+              .background(surfaceColor)
+              .border(1.dp, borderColor, RoundedCornerShape(10.dp)),
           contentAlignment = Alignment.Center,
         ) {
           val expr = activity.expressionOverride
@@ -140,7 +147,7 @@ fun ExpandedNotificationContent(
           Text(
             text = activity.sourceAppName ?: "Dyna",
             style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
-            color = DynaPalette.IslandTextSecondary,
+            color = iconColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -156,10 +163,10 @@ fun ExpandedNotificationContent(
               if (showNotificationPreview && !activity.subtitle.isNullOrBlank()) {
                 activity.subtitle
               } else {
-                strings.historySectionTitle
+                strings.pillNotificationFallback
               },
             style = MaterialTheme.typography.bodySmall,
-            color = DynaPalette.IslandTextSecondary,
+            color = iconColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
@@ -170,6 +177,7 @@ fun ExpandedNotificationContent(
           PillIconButton(
             icon = Icons.Filled.DoneAll,
             tint = fgColor,
+            background = surfaceColor,
             contentDescription = strings.pillMarkReadAction,
             testTag = "pill_notif_mark_read",
             onClick = onMarkRead,
@@ -179,6 +187,7 @@ fun ExpandedNotificationContent(
           PillIconButton(
             icon = Icons.AutoMirrored.Filled.OpenInNew,
             tint = fgColor,
+            background = surfaceColor,
             contentDescription = strings.pillOpenAction,
             testTag = "pill_notif_open_app",
             onClick = onOpenApp,
@@ -186,13 +195,15 @@ fun ExpandedNotificationContent(
         }
         PillIconButton(
           icon = Icons.Outlined.CloseFullscreen,
-          tint = DynaPalette.IslandTextSecondary,
+          tint = iconColor,
+          background = surfaceColor,
           contentDescription = strings.closeAction,
           onClick = onCollapse,
         )
         PillIconButton(
           icon = Icons.Filled.Close,
-          tint = DynaPalette.IslandTextSecondary,
+          tint = iconColor,
+          background = surfaceColor,
           contentDescription = strings.closeAction,
           testTag = "pill_notif_dismiss",
           onClick = onDismissNotification,
@@ -210,6 +221,8 @@ fun ExpandedNotificationContent(
           quickChoices = replyCapability.quickChoices,
           fgColor = fgColor,
           accentColor = accentColor,
+          surfaceColor = surfaceColor,
+          borderColor = borderColor,
           onStartReply = onStartReply,
           onSendQuickReply = onSendReply,
         )
@@ -217,8 +230,12 @@ fun ExpandedNotificationContent(
         NotificationReplyComposer(
           notificationId = activity.id,
           placeholder = replyCapability.placeholder ?: strings.pillReplyPlaceholder,
+          bgColor = bgColor,
           fgColor = fgColor,
           accentColor = accentColor,
+          iconColor = iconColor,
+          surfaceColor = surfaceColor,
+          borderColor = borderColor,
           onCancelReply = onCancelReply,
           onSendReply = onSendReply,
         )
@@ -234,6 +251,8 @@ fun ExpandedTimerOrStopwatchContent(
   fgColor: Color,
   accentColor: Color,
   iconColor: Color,
+  surfaceColor: Color = DynaPalette.IslandSurface,
+  borderColor: Color = DynaPalette.IslandBorder,
   onTogglePause: () -> Unit,
   onLap: () -> Unit,
   onStop: () -> Unit,
@@ -256,7 +275,7 @@ fun ExpandedTimerOrStopwatchContent(
           Text(
             text = activity.subtitle ?: if (isStopwatch) "Stopwatch" else "Timer",
             style = MaterialTheme.typography.bodySmall,
-            color = DynaPalette.IslandTextSecondary,
+            color = iconColor,
           )
           Text(
             text = activity.title,
@@ -269,7 +288,7 @@ fun ExpandedTimerOrStopwatchContent(
         PillIconButton(
           icon = if (activity.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
           tint = fgColor,
-          background = DynaPalette.IslandSurface,
+          background = surfaceColor,
           contentDescription = if (activity.isPaused) "Lanjut" else "Jeda",
           onClick = onTogglePause,
         )
@@ -277,7 +296,7 @@ fun ExpandedTimerOrStopwatchContent(
           PillIconButton(
             icon = Icons.Filled.Flag,
             tint = fgColor,
-            background = DynaPalette.IslandSurface,
+            background = surfaceColor,
             contentDescription = "Lap",
             testTag = "pill_stopwatch_lap",
             onClick = onLap,
@@ -286,7 +305,7 @@ fun ExpandedTimerOrStopwatchContent(
         PillIconButton(
           icon = Icons.Filled.Stop,
           tint = DynaPalette.IslandIndicatorEnd,
-          background = DynaPalette.IslandSurface,
+          background = surfaceColor,
           contentDescription = "Stop",
           onClick = onStop,
         )
@@ -295,20 +314,20 @@ fun ExpandedTimerOrStopwatchContent(
 
     if (!isStopwatch) {
       Spacer(modifier = Modifier.height(10.dp))
-      HorizontalDivider(color = DynaPalette.IslandBorder)
+      HorizontalDivider(color = borderColor)
       Spacer(modifier = Modifier.height(8.dp))
       LinearProgressIndicator(
         progress = { activity.progress ?: 0f },
         modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
         color = accentColor,
-        trackColor = DynaPalette.IslandSurface,
+        trackColor = surfaceColor,
       )
     } else if (activity.lapTimesFormatted.isNotEmpty()) {
       Spacer(modifier = Modifier.height(8.dp))
       Text(
         text = activity.lapTimesFormatted.joinToString(" | "),
         style = DynaMonoTypography.LabelCode.copy(fontSize = 11.sp),
-        color = DynaPalette.IslandTextSecondary,
+        color = iconColor,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
@@ -319,15 +338,20 @@ fun ExpandedTimerOrStopwatchContent(
 @Composable
 fun ExpandedMediaContent(
   activity: ActivityState,
+  bgColor: Color = DynaPalette.IslandBg,
   fgColor: Color,
   accentColor: Color,
   iconColor: Color,
+  surfaceColor: Color = DynaPalette.IslandSurface,
+  borderColor: Color = DynaPalette.IslandBorder,
   onPrevious: () -> Unit,
   onPlayPause: () -> Unit,
   onNext: () -> Unit,
   onToggleFavorite: () -> Unit,
   onCollapse: () -> Unit,
+  onDismiss: () -> Unit = onCollapse,
 ) {
+  val strings = LocalDynaStrings.current
   Column(modifier = Modifier.fillMaxWidth()) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -339,8 +363,8 @@ fun ExpandedMediaContent(
           modifier =
             Modifier.size(42.dp)
               .clip(RoundedCornerShape(10.dp))
-              .background(DynaPalette.IslandSurface)
-              .border(1.dp, DynaPalette.IslandBorder, RoundedCornerShape(10.dp)),
+              .background(surfaceColor)
+              .border(1.dp, borderColor, RoundedCornerShape(10.dp)),
           contentAlignment = Alignment.Center,
         ) {
           val art = activity.mediaAlbumArt
@@ -365,7 +389,7 @@ fun ExpandedMediaContent(
           Text(
             text = activity.sourceAppName ?: "Musik",
             style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
-            color = DynaPalette.IslandTextSecondary,
+            color = iconColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -379,28 +403,135 @@ fun ExpandedMediaContent(
           Text(
             text = activity.mediaArtist ?: activity.subtitle ?: "",
             style = MaterialTheme.typography.bodySmall,
-            color = DynaPalette.IslandTextSecondary,
+            color = iconColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
         }
       }
-      PillIconButton(
-        icon = Icons.Outlined.CloseFullscreen,
-        tint = DynaPalette.IslandTextSecondary,
-        contentDescription = "Ciutkan",
-        onClick = onCollapse,
-      )
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        PillIconButton(
+          icon = Icons.Outlined.CloseFullscreen,
+          tint = iconColor,
+          background = surfaceColor,
+          contentDescription = "Ciutkan",
+          testTag = "pill_media_collapse",
+          onClick = onCollapse,
+        )
+        PillIconButton(
+          icon = Icons.Filled.Close,
+          tint = iconColor,
+          background = surfaceColor,
+          contentDescription = strings.closeAction,
+          testTag = "pill_media_close",
+          onClick = onDismiss,
+        )
+      }
     }
 
-    activity.progress?.let { progressValue ->
+    val showMediaBar = activity.mediaDurationMs > 0L || activity.progress != null
+    if (showMediaBar) {
+      var displayPositionMs by
+        remember(
+          activity.id,
+          activity.title,
+          activity.mediaPositionMs,
+          activity.mediaPositionUpdatedAtMs,
+          activity.mediaIsPlaying,
+          activity.mediaDurationMs,
+        ) {
+          mutableLongStateOf(
+            computeMediaPositionMs(
+              basePositionMs = activity.mediaPositionMs,
+              updatedAtElapsedMs = activity.mediaPositionUpdatedAtMs,
+              durationMs = activity.mediaDurationMs,
+              playbackSpeed = activity.mediaPlaybackSpeed,
+              isPlaying = activity.mediaIsPlaying,
+              nowElapsedMs = SystemClock.elapsedRealtime(),
+            )
+          )
+        }
+
+      LaunchedEffect(
+        activity.id,
+        activity.title,
+        activity.mediaIsPlaying,
+        activity.mediaPositionMs,
+        activity.mediaPositionUpdatedAtMs,
+        activity.mediaDurationMs,
+        activity.mediaPlaybackSpeed,
+      ) {
+        val speed = activity.mediaPlaybackSpeed.coerceAtLeast(0.1f)
+        val initialRealPos =
+          computeMediaPositionMs(
+            basePositionMs = activity.mediaPositionMs,
+            updatedAtElapsedMs = activity.mediaPositionUpdatedAtMs,
+            durationMs = activity.mediaDurationMs,
+            playbackSpeed = speed,
+            isPlaying = activity.mediaIsPlaying,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+          )
+        displayPositionMs = initialRealPos
+        if (activity.mediaIsPlaying) {
+          var stepElapsedMs = 0L
+          while (true) {
+            delay(500L)
+            stepElapsedMs += (500L * speed).toLong()
+            val clockPos =
+              computeMediaPositionMs(
+                basePositionMs = activity.mediaPositionMs,
+                updatedAtElapsedMs = activity.mediaPositionUpdatedAtMs,
+                durationMs = activity.mediaDurationMs,
+                playbackSpeed = speed,
+                isPlaying = true,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+              )
+            val steppedPos =
+              (initialRealPos + stepElapsedMs).let { raw ->
+                if (activity.mediaDurationMs > 0L) raw.coerceIn(0L, activity.mediaDurationMs)
+                else raw.coerceAtLeast(0L)
+              }
+            displayPositionMs = maxOf(clockPos, steppedPos)
+          }
+        }
+      }
+
+      val barProgress =
+        if (activity.mediaDurationMs > 0L) {
+          (displayPositionMs.toFloat() / activity.mediaDurationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+          (activity.progress ?: 0f).coerceIn(0f, 1f)
+        }
+
       Spacer(modifier = Modifier.height(8.dp))
-      LinearProgressIndicator(
-        progress = { progressValue },
-        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-        color = accentColor,
-        trackColor = DynaPalette.IslandSurface,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = formatMediaTimeMs(displayPositionMs),
+          style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
+          color = iconColor,
+          maxLines = 1,
+          modifier = Modifier.testTag("pill_media_elapsed"),
+        )
+        LinearProgressIndicator(
+          progress = { barProgress },
+          modifier = Modifier.weight(1f).height(3.dp).clip(CircleShape).testTag("pill_media_progress"),
+          color = accentColor,
+          trackColor = surfaceColor,
+        )
+        Text(
+          text =
+            if (activity.mediaDurationMs > 0L) formatMediaTimeMs(activity.mediaDurationMs)
+            else "--:--",
+          style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
+          color = iconColor,
+          maxLines = 1,
+          modifier = Modifier.testTag("pill_media_duration"),
+        )
+      }
     }
 
     Spacer(modifier = Modifier.height(6.dp))
@@ -412,6 +543,7 @@ fun ExpandedMediaContent(
       PillIconButton(
         icon = Icons.Filled.SkipPrevious,
         tint = fgColor,
+        background = surfaceColor,
         contentDescription = "Sebelumnya",
         testTag = "pill_media_prev",
         onClick = onPrevious,
@@ -419,7 +551,7 @@ fun ExpandedMediaContent(
       Spacer(modifier = Modifier.width(6.dp))
       PillIconButton(
         icon = if (activity.mediaIsPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-        tint = DynaPalette.IslandBg,
+        tint = bgColor,
         background = fgColor,
         contentDescription = if (activity.mediaIsPlaying) "Jeda" else "Putar",
         testTag = "pill_media_play_pause",
@@ -429,6 +561,7 @@ fun ExpandedMediaContent(
       PillIconButton(
         icon = Icons.Filled.SkipNext,
         tint = fgColor,
+        background = surfaceColor,
         contentDescription = "Berikutnya",
         testTag = "pill_media_next",
         onClick = onNext,
@@ -438,10 +571,8 @@ fun ExpandedMediaContent(
         PillIconButton(
           icon =
             if (activity.mediaIsFavorited) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-          tint =
-            if (activity.mediaIsFavorited) DynaPalette.IslandTextPrimary
-            else DynaPalette.IslandTextSecondary,
-          background = DynaPalette.IslandSurface,
+          tint = if (activity.mediaIsFavorited) accentColor else iconColor,
+          background = surfaceColor,
           contentDescription = "Favorit",
           testTag = "pill_media_favorite",
           onClick = onToggleFavorite,
@@ -455,10 +586,14 @@ fun ExpandedMediaContent(
 fun ExpandedCallContent(
   activity: ActivityState,
   fgColor: Color,
+  iconColor: Color = DynaPalette.IslandTextSecondary,
+  surfaceColor: Color = DynaPalette.IslandSurface,
+  borderColor: Color = DynaPalette.IslandBorder,
   onAnswer: () -> Unit,
   onToggleMute: () -> Unit,
   onToggleVideo: () -> Unit,
   onDecline: () -> Unit,
+  onCollapse: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val strings = LocalDynaStrings.current
@@ -476,8 +611,8 @@ fun ExpandedCallContent(
           modifier =
             Modifier.size(36.dp)
               .clip(CircleShape)
-              .background(DynaPalette.IslandSurface)
-              .border(1.dp, DynaPalette.IslandBorder, CircleShape),
+              .background(surfaceColor)
+              .border(1.dp, borderColor, CircleShape),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
@@ -496,7 +631,7 @@ fun ExpandedCallContent(
           Text(
             text = activity.sourceAppName ?: "Panggilan",
             style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
-            color = DynaPalette.IslandTextSecondary,
+            color = iconColor,
             maxLines = 1,
           )
           Text(
@@ -516,10 +651,28 @@ fun ExpandedCallContent(
                 }
               },
             style = MaterialTheme.typography.bodySmall,
-            color = DynaPalette.IslandTextSecondary,
+            color = iconColor,
             maxLines = 1,
           )
         }
+      }
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        PillIconButton(
+          icon = Icons.Outlined.CloseFullscreen,
+          tint = iconColor,
+          background = surfaceColor,
+          contentDescription = "Ciutkan",
+          testTag = "pill_call_collapse",
+          onClick = onCollapse,
+        )
+        PillIconButton(
+          icon = Icons.Filled.Close,
+          tint = iconColor,
+          background = surfaceColor,
+          contentDescription = strings.closeAction,
+          testTag = "pill_call_close",
+          onClick = onDismiss,
+        )
       }
     }
 
@@ -544,7 +697,7 @@ fun ExpandedCallContent(
         tint =
           if (activity.isCallMuted) DynaPalette.IslandIndicatorMute
           else DynaPalette.IslandIndicatorLive,
-        background = DynaPalette.IslandSurface,
+        background = surfaceColor,
         contentDescription =
           if (activity.isCallMuted) strings.pillUnmuteMic else strings.pillMuteMic,
         testTag = "pill_call_mute",
@@ -553,7 +706,7 @@ fun ExpandedCallContent(
       PillIconButton(
         icon = if (activity.isCallVideoActive) Icons.Filled.VideocamOff else Icons.Filled.Videocam,
         tint = fgColor,
-        background = DynaPalette.IslandSurface,
+        background = surfaceColor,
         contentDescription =
           if (activity.isCallVideoActive) strings.pillPauseVideo else strings.pillSwitchVideo,
         testTag = "pill_call_video",
@@ -577,6 +730,9 @@ fun ExpandedSystemBannerContent(
   icon: ImageVector,
   tintColor: Color,
   fgColor: Color,
+  iconColor: Color = DynaPalette.IslandTextSecondary,
+  surfaceColor: Color = DynaPalette.IslandSurface,
+  borderColor: Color = DynaPalette.IslandBorder,
   onDismiss: () -> Unit,
 ) {
   Row(
@@ -589,8 +745,8 @@ fun ExpandedSystemBannerContent(
         modifier =
           Modifier.size(36.dp)
             .clip(CircleShape)
-            .background(DynaPalette.IslandSurface)
-            .border(1.dp, DynaPalette.IslandBorder, CircleShape),
+            .background(surfaceColor)
+            .border(1.dp, borderColor, CircleShape),
         contentAlignment = Alignment.Center,
       ) {
         Icon(
@@ -613,7 +769,7 @@ fun ExpandedSystemBannerContent(
           Text(
             text = sub,
             style = MaterialTheme.typography.bodySmall,
-            color = DynaPalette.IslandTextSecondary,
+            color = iconColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -622,10 +778,121 @@ fun ExpandedSystemBannerContent(
     }
     PillIconButton(
       icon = Icons.Filled.Close,
-      tint = DynaPalette.IslandTextSecondary,
+      tint = iconColor,
+      background = surfaceColor,
       contentDescription = "Tutup",
       onClick = onDismiss,
     )
+  }
+}
+
+@Composable
+fun ExpandedChargingContent(
+  activity: ActivityState,
+  fgColor: Color,
+  iconColor: Color = DynaPalette.IslandTextSecondary,
+  surfaceColor: Color = DynaPalette.IslandSurface,
+  borderColor: Color = DynaPalette.IslandBorder,
+  onCollapse: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val strings = LocalDynaStrings.current
+  val percent = (activity.batteryLevel ?: 100).coerceIn(0, 100)
+  val isFull = activity.isChargingFull || percent >= 100
+  val tintColor = DynaPalette.IslandIndicatorLive
+  val statusTitle = if (isFull) strings.pillChargedTitle else strings.pillChargingTitle
+  val modeLabel =
+    when (activity.chargingPluggedMode) {
+      BatteryPluggedMode.AC -> strings.pillChargingAc
+      BatteryPluggedMode.USB -> strings.pillChargingUsb
+      BatteryPluggedMode.WIRELESS -> strings.pillChargingWireless
+      BatteryPluggedMode.NONE -> activity.subtitle ?: statusTitle
+    }
+
+  Column(modifier = Modifier.fillMaxWidth()) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+          modifier =
+            Modifier.size(36.dp)
+              .clip(CircleShape)
+              .background(tintColor.copy(alpha = 0.14f))
+              .border(1.dp, tintColor.copy(alpha = 0.45f), CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.BatteryChargingFull,
+            contentDescription = null,
+            tint = tintColor,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Column {
+          Text(
+            text = modeLabel,
+            style = DynaMonoTypography.LabelMono.copy(fontSize = 10.sp),
+            color = iconColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = "$statusTitle • $percent%",
+            style = MaterialTheme.typography.titleMedium,
+            color = fgColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("pill_charging_expanded_title"),
+          )
+        }
+      }
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        PillIconButton(
+          icon = Icons.Outlined.CloseFullscreen,
+          tint = iconColor,
+          background = surfaceColor,
+          contentDescription = strings.closeAction,
+          testTag = "pill_charging_collapse",
+          onClick = onCollapse,
+        )
+        PillIconButton(
+          icon = Icons.Filled.Close,
+          tint = iconColor,
+          background = surfaceColor,
+          contentDescription = strings.closeAction,
+          testTag = "pill_charging_dismiss",
+          onClick = onDismiss,
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      LinearProgressIndicator(
+        progress = { (percent / 100f).coerceIn(0f, 1f) },
+        modifier =
+          Modifier.weight(1f)
+            .height(6.dp)
+            .clip(CircleShape)
+            .testTag("pill_charging_progress"),
+        color = tintColor,
+        trackColor = surfaceColor,
+      )
+      Text(
+        text = "$percent%",
+        style = DynaMonoTypography.LabelMono.copy(fontSize = 11.sp),
+        color = tintColor,
+        maxLines = 1,
+      )
+    }
   }
 }
 
@@ -635,6 +902,8 @@ private fun NotificationReplyActionsRow(
   quickChoices: List<String>,
   fgColor: Color,
   accentColor: Color,
+  surfaceColor: Color = DynaPalette.IslandSurface,
+  borderColor: Color = DynaPalette.IslandBorder,
   onStartReply: () -> Unit,
   onSendQuickReply: (String) -> Unit,
 ) {
@@ -654,8 +923,8 @@ private fun NotificationReplyActionsRow(
       Row(
         modifier =
           Modifier.clip(CircleShape)
-            .background(DynaPalette.IslandSurface)
-            .border(1.dp, DynaPalette.IslandBorder, CircleShape)
+            .background(surfaceColor)
+            .border(1.dp, borderColor, CircleShape)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -687,8 +956,8 @@ private fun NotificationReplyActionsRow(
         Box(
           modifier =
             Modifier.clip(CircleShape)
-              .background(DynaPalette.IslandSurface)
-              .border(1.dp, DynaPalette.IslandBorder, CircleShape)
+              .background(surfaceColor)
+              .border(1.dp, borderColor, CircleShape)
               .padding(horizontal = 10.dp, vertical = 7.dp),
           contentAlignment = Alignment.Center,
         ) {
@@ -709,8 +978,12 @@ private fun NotificationReplyActionsRow(
 private fun NotificationReplyComposer(
   notificationId: String,
   placeholder: String,
+  bgColor: Color = DynaPalette.IslandBg,
   fgColor: Color,
   accentColor: Color,
+  iconColor: Color = DynaPalette.IslandTextSecondary,
+  surfaceColor: Color = DynaPalette.IslandSurface,
+  borderColor: Color = DynaPalette.IslandBorder,
   onCancelReply: () -> Unit,
   onSendReply: (String) -> Unit,
 ) {
@@ -734,8 +1007,8 @@ private fun NotificationReplyComposer(
         Modifier.weight(1f)
           .heightIn(min = 42.dp)
           .clip(RoundedCornerShape(21.dp))
-          .background(DynaPalette.IslandSurface)
-          .border(1.dp, DynaPalette.IslandBorder, RoundedCornerShape(21.dp))
+          .background(surfaceColor)
+          .border(1.dp, borderColor, RoundedCornerShape(21.dp))
           .padding(horizontal = 14.dp, vertical = 10.dp),
       contentAlignment = Alignment.CenterStart,
     ) {
@@ -743,7 +1016,7 @@ private fun NotificationReplyComposer(
         Text(
           text = placeholder,
           style = MaterialTheme.typography.bodySmall,
-          color = DynaPalette.IslandTextSecondary,
+          color = iconColor,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -772,7 +1045,8 @@ private fun NotificationReplyComposer(
 
     PillIconButton(
       icon = Icons.Filled.Close,
-      tint = DynaPalette.IslandTextSecondary,
+      tint = iconColor,
+      background = surfaceColor,
       contentDescription = "Batal",
       testTag = "pill_reply_cancel_button",
       onClick = {
@@ -783,8 +1057,8 @@ private fun NotificationReplyComposer(
 
     PillIconButton(
       icon = Icons.AutoMirrored.Filled.Send,
-      tint = if (canSend) DynaPalette.IslandBg else DynaPalette.IslandTextSecondary,
-      background = if (canSend) fgColor else DynaPalette.IslandSurface,
+      tint = if (canSend) bgColor else iconColor,
+      background = if (canSend) fgColor else surfaceColor,
       contentDescription = "Kirim",
       testTag = "pill_reply_send_button",
       enabled = canSend,
@@ -841,3 +1115,28 @@ fun systemActivityIcon(type: ActivityType): Pair<ImageVector, Color> =
       Icons.Filled.Mosque to DynaPalette.IslandTextPrimary
     else -> Icons.Filled.Notifications to DynaPalette.IslandTextPrimary
   }
+
+internal fun computeMediaPositionMs(
+  basePositionMs: Long,
+  updatedAtElapsedMs: Long,
+  durationMs: Long,
+  playbackSpeed: Float,
+  isPlaying: Boolean,
+  nowElapsedMs: Long,
+): Long {
+  val raw =
+    if (isPlaying && updatedAtElapsedMs > 0L) {
+      val delta = (nowElapsedMs - updatedAtElapsedMs).coerceAtLeast(0L)
+      basePositionMs + (delta * playbackSpeed.coerceAtLeast(0.1f)).toLong()
+    } else {
+      basePositionMs
+    }
+  return if (durationMs > 0L) raw.coerceIn(0L, durationMs) else raw.coerceAtLeast(0L)
+}
+
+internal fun formatMediaTimeMs(durationMs: Long): String {
+  val totalSeconds = durationMs.coerceAtLeast(0L) / 1000L
+  val minutes = totalSeconds / 60L
+  val seconds = totalSeconds % 60L
+  return String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
+}

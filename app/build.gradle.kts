@@ -13,8 +13,8 @@ android {
     applicationId = "com.aistudio.dyna.kxmzqr"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1"
+    versionCode = 3
+    versionName = "1.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     manifestPlaceholders["appName"] = "Dyna"
@@ -94,7 +94,6 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      applicationIdSuffix = ".debug"
       versionNameSuffix = "-debug"
       manifestPlaceholders["appName"] = "Dyna Debug"
       val customKeystore = file("${rootDir}/debug.keystore")

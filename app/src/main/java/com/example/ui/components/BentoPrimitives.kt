@@ -473,6 +473,7 @@ fun DynaConfirmationDialog(
   val tokens = LocalDynaTokens.current
   AlertDialog(
     onDismissRequest = onDismiss,
+    shape = RoundedCornerShape(tokens.radiusLg),
     containerColor = tokens.surfaceCard,
     titleContentColor = tokens.textPrimary,
     textContentColor = tokens.textSecondary,
@@ -492,7 +493,10 @@ fun DynaConfirmationDialog(
       }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss) {
+      TextButton(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(tokens.radiusMd),
+      ) {
         Text(cancelLabel, color = tokens.textSecondary)
       }
     },

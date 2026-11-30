@@ -6,10 +6,12 @@ import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.Rating
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.example.domain.model.MediaSnapshot
 import com.example.domain.repository.ActivityRepository
 import com.example.domain.repository.SettingsRepository
@@ -38,14 +40,15 @@ class MediaSessionMonitor(
   private val controllerCallback =
     object : MediaController.Callback() {
       override fun onPlaybackStateChanged(state: PlaybackState?) {
-        publishControllerState(activeController)
+        publishControllerState(activeController, allowRescanOnStop = true)
       }
 
       override fun onMetadataChanged(metadata: MediaMetadata?) {
-        publishControllerState(activeController)
+        publishControllerState(activeController, allowRescanOnStop = false)
       }
 
       override fun onSessionDestroyed() {
+        detachCurrentController()
         refreshSessions()
       }
     }
@@ -86,11 +89,37 @@ class MediaSessionMonitor(
     updateFromControllers(controllers)
   }
 
+  fun onMediaNotificationToken(token: MediaSession.Token?) {
+    if (token == null) return
+    mainHandler.post {
+      val existing = activeController
+      if (existing != null && existing.sessionToken == token) {
+        publishControllerState(existing, allowRescanOnStop = false)
+        return@post
+      }
+      val notificationController = runCatching { MediaController(context, token) }.getOrNull() ?: return@post
+      val state = notificationController.playbackState?.state ?: PlaybackState.STATE_NONE
+      val existingState = existing?.playbackState?.state ?: PlaybackState.STATE_NONE
+      val shouldAdopt =
+        existing == null ||
+          isActivePlaybackState(state) ||
+          (!isActivePlaybackState(existingState) && hasTrackTitle(notificationController.metadata))
+      if (shouldAdopt) {
+        detachCurrentController()
+        activeController = notificationController
+        notificationController.registerCallback(controllerCallback, mainHandler)
+        publishControllerState(notificationController, allowRescanOnStop = false)
+      } else {
+        refreshSessions()
+      }
+    }
+  }
+
   fun togglePlayPause(): Boolean {
     val controller = activeController ?: return false
     val state = controller.playbackState?.state
     return runCatching {
-        if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
+        if (isActivePlaybackState(state)) {
           controller.transportControls.pause()
         } else {
           controller.transportControls.play()
@@ -124,7 +153,14 @@ class MediaSessionMonitor(
     val favoriteCustomAction = findFavoriteCustomAction(playbackState)
     if (favoriteCustomAction != null) {
       return runCatching {
-          controller.transportControls.sendCustomAction(favoriteCustomAction, null)
+          controller.transportControls.sendCustomAction(
+            favoriteCustomAction,
+            favoriteCustomAction.extras,
+          )
+          mainHandler.postDelayed(
+            { publishControllerState(activeController, allowRescanOnStop = false) },
+            300L,
+          )
           true
         }
         .getOrDefault(false)
@@ -132,9 +168,14 @@ class MediaSessionMonitor(
 
     val actions = playbackState?.actions ?: 0L
     if ((actions and PlaybackState.ACTION_SET_RATING) != 0L) {
-      val currentHeart = controller.metadata?.getRating(MediaMetadata.METADATA_KEY_USER_RATING)?.hasHeart() == true
+      val currentHeart =
+        controller.metadata?.getRating(MediaMetadata.METADATA_KEY_USER_RATING)?.hasHeart() == true
       return runCatching {
           controller.transportControls.setRating(Rating.newHeartRating(!currentHeart))
+          mainHandler.postDelayed(
+            { publishControllerState(activeController, allowRescanOnStop = false) },
+            300L,
+          )
           true
         }
         .getOrDefault(false)
@@ -145,12 +186,10 @@ class MediaSessionMonitor(
   private fun updateFromControllers(controllers: List<MediaController>) {
     val preferred =
       controllers.firstOrNull { controller ->
-        val st = controller.playbackState?.state
-        st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+        isActivePlaybackState(controller.playbackState?.state)
       } ?: controllers.firstOrNull { controller ->
-        val st = controller.playbackState?.state
-        st == PlaybackState.STATE_PAUSED &&
-          !controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()
+        controller.playbackState?.state == PlaybackState.STATE_PAUSED &&
+          hasTrackTitle(controller.metadata)
       }
 
     if (preferred?.sessionToken != activeController?.sessionToken) {
@@ -159,10 +198,27 @@ class MediaSessionMonitor(
       preferred?.registerCallback(controllerCallback, mainHandler)
     }
 
-    publishControllerState(preferred)
+    publishControllerState(preferred, allowRescanOnStop = false)
   }
 
-  private fun publishControllerState(controller: MediaController?) {
+  private fun isActivePlaybackState(state: Int?): Boolean =
+    state == PlaybackState.STATE_PLAYING ||
+      state == PlaybackState.STATE_BUFFERING ||
+      state == PlaybackState.STATE_CONNECTING ||
+      state == PlaybackState.STATE_FAST_FORWARDING ||
+      state == PlaybackState.STATE_REWINDING
+
+  private fun hasTrackTitle(metadata: MediaMetadata?): Boolean =
+    !extractTitle(metadata).isNullOrBlank()
+
+  private fun extractTitle(metadata: MediaMetadata?): String? =
+    metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
+      ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.takeIf { it.isNotBlank() }
+
+  private fun publishControllerState(
+    controller: MediaController?,
+    allowRescanOnStop: Boolean = false,
+  ) {
     scope.launch {
       val settings = settingsRepository.settings.first()
       if (!settings.mediaActivityEnabled || !settings.isOverlayEnabled || controller == null) {
@@ -173,14 +229,20 @@ class MediaSessionMonitor(
       val playbackState = controller.playbackState
       val stateCode = playbackState?.state ?: PlaybackState.STATE_NONE
       if (stateCode == PlaybackState.STATE_STOPPED || stateCode == PlaybackState.STATE_NONE) {
+        if (allowRescanOnStop) {
+          val otherActive = findOtherActiveSession(controller.sessionToken)
+          if (otherActive != null) {
+            updateFromControllers(otherActive)
+            return@launch
+          }
+        }
         activityRepository.onMediaUpdated(null)
         return@launch
       }
 
       val metadata = controller.metadata
       val title =
-        metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
-          ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.takeIf { it.isNotBlank() }
+        extractTitle(metadata)
           ?: run {
             activityRepository.onMediaUpdated(null)
             return@launch
@@ -189,8 +251,13 @@ class MediaSessionMonitor(
       val artist =
         metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
           ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.takeIf { it.isNotBlank() }
+          ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.takeIf { it.isNotBlank() }
+          ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION)?.takeIf { it.isNotBlank() }
       val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
       val position = (playbackState?.position ?: 0L).coerceAtLeast(0L)
+      val positionUpdatedAt =
+        playbackState?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
+      val playbackSpeed = (playbackState?.playbackSpeed ?: 1f).let { if (it > 0f) it else 1f }
       val actions = playbackState?.actions ?: 0L
       val pkg = controller.packageName
       val appName =
@@ -215,10 +282,11 @@ class MediaSessionMonitor(
       val hasFavorite = favoriteCustom != null || ratingSupported
       val userRating = metadata?.getRating(MediaMetadata.METADATA_KEY_USER_RATING)
       val isFavorited =
-        userRating?.hasHeart() == true ||
-          favoriteCustom?.name?.toString()?.lowercase()?.let {
-            it.contains("remove") || it.contains("unlike") || it.contains("saved")
-          } == true
+        isFavoriteActionSaved(
+          actionId = favoriteCustom?.action,
+          label = favoriteCustom?.name,
+          hasHeartRating = userRating?.hasHeart() == true,
+        )
 
       activityRepository.onMediaUpdated(
         MediaSnapshot(
@@ -226,10 +294,11 @@ class MediaSessionMonitor(
           appName = appName,
           title = title,
           artist = artist,
-          isPlaying =
-            stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING,
+          isPlaying = isActivePlaybackState(stateCode),
           durationMs = duration,
           positionMs = position,
+          positionUpdatedElapsedMs = positionUpdatedAt,
+          playbackSpeed = playbackSpeed,
           hasPrevious = (actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L || actions == 0L,
           hasNext = (actions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L || actions == 0L,
           albumArt = albumArt,
@@ -240,18 +309,68 @@ class MediaSessionMonitor(
     }
   }
 
+  private fun findOtherActiveSession(currentToken: MediaSession.Token): List<MediaController>? {
+    val manager = mediaSessionManager ?: return null
+    val component = listenerComponent ?: return null
+    val controllers = runCatching { manager.getActiveSessions(component) }.getOrNull().orEmpty()
+    val hasReplacement =
+      controllers.any {
+        it.sessionToken != currentToken &&
+          (isActivePlaybackState(it.playbackState?.state) ||
+            (it.playbackState?.state == PlaybackState.STATE_PAUSED && hasTrackTitle(it.metadata)))
+      }
+    return if (hasReplacement) controllers else null
+  }
+
   private fun findFavoriteCustomAction(playbackState: PlaybackState?): PlaybackState.CustomAction? =
     playbackState?.customActions?.firstOrNull { custom ->
-      val combined = "${custom.action} ${custom.name}".lowercase()
-      combined.contains("fav") ||
-        combined.contains("like") ||
-        combined.contains("heart") ||
-        combined.contains("love") ||
-        combined.contains("save")
+      isFavoriteCustomAction(custom.action, custom.name)
     }
 
   private fun detachCurrentController() {
     activeController?.let { runCatching { it.unregisterCallback(controllerCallback) } }
     activeController = null
+  }
+
+  companion object {
+    internal fun isFavoriteCustomAction(actionId: String?, label: CharSequence?): Boolean {
+      val combined = "${actionId.orEmpty()} ${label?.toString().orEmpty()}".lowercase()
+      return combined.contains("fav") ||
+        combined.contains("like") ||
+        combined.contains("heart") ||
+        combined.contains("love") ||
+        combined.contains("save") ||
+        combined.contains("simpan") ||
+        combined.contains("collection") ||
+        combined.contains("koleksi") ||
+        combined.contains("library") ||
+        combined.contains("bookmark")
+    }
+
+    internal fun isFavoriteActionSaved(
+      actionId: String?,
+      label: CharSequence?,
+      hasHeartRating: Boolean = false,
+    ): Boolean {
+      if (hasHeartRating) return true
+      val combined = "${actionId.orEmpty()} ${label?.toString().orEmpty()}".lowercase()
+      return when {
+        combined.contains("remove") ||
+          combined.contains("unlike") ||
+          combined.contains("unfav") ||
+          combined.contains("unsave") ||
+          combined.contains("hapus") ||
+          combined.contains("keluarkan") -> true
+        combined.contains("add_to") ||
+          combined.contains("add ") ||
+          combined.contains("tambah") -> false
+        combined.contains("saved") ||
+          combined.contains("tersimpan") ||
+          combined.contains("liked") ||
+          combined.contains("in_collection") ||
+          combined.contains("favorited") -> true
+        else -> false
+      }
+    }
   }
 }

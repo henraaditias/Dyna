@@ -113,17 +113,24 @@ class OverlayWindowController(
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-      if (ev.action == MotionEvent.ACTION_OUTSIDE) {
-        if (activityRepository.isReplying.value) {
-          activityRepository.setReplying(false)
+      when (ev.action) {
+        MotionEvent.ACTION_OUTSIDE -> {
+          if (activityRepository.isReplying.value) {
+            activityRepository.setReplying(false)
+          }
+          if (
+            activityRepository.isOverlayExpanded.value &&
+              activityRepository.currentActivity.value.type == ActivityType.IDLE
+          ) {
+            activityRepository.setOverlayExpanded(false)
+          }
+          activityRepository.setDimmed(true)
         }
-        if (
-          activityRepository.isOverlayExpanded.value &&
-            activityRepository.currentActivity.value.type == ActivityType.IDLE
-        ) {
-          activityRepository.setOverlayExpanded(false)
+        MotionEvent.ACTION_DOWN,
+        MotionEvent.ACTION_MOVE,
+        MotionEvent.ACTION_UP -> {
+          activityRepository.notifyInteraction()
         }
-        activityRepository.setDimmed(true)
       }
       return super.dispatchTouchEvent(ev)
     }
@@ -208,6 +215,8 @@ class OverlayWindowController(
               shortcutSlots = orderedShortcuts,
               installedApps = installedApps,
               appIconProvider = { pkg -> appShortcutsProvider.getAppIconBitmap(pkg) },
+              language = settings.language,
+              hideTopDotEnabled = settings.hideTopDotEnabled,
               maxWidthDp = 344f,
               onClick = {
                 activityRepository.setDimmed(false)
@@ -247,6 +256,20 @@ class OverlayWindowController(
                 }
               },
               onRestoreIsland = { activityRepository.restoreIsland() },
+              onDragHiddenOffset = { dxDp, dyDp, commit ->
+                val curX = this@OverlayWindowController.layoutParams?.let { it.x / context.resources.displayMetrics.density } ?: settings.appearance.hiddenOffsetX
+                val curY = this@OverlayWindowController.layoutParams?.let { it.y / context.resources.displayMetrics.density } ?: settings.appearance.hiddenOffsetY
+                val nextX = (curX + dxDp).coerceIn(-160f, 160f)
+                val nextY = (curY + dyDp).coerceIn(0f, 140f)
+                updatePosition(topOffsetDp = nextY, horizontalOffsetDp = nextX)
+                if (commit) {
+                  appScope.launch {
+                    settingsRepository.updateAppearance {
+                      it.copy(hiddenOffsetX = nextX, hiddenOffsetY = nextY)
+                    }
+                  }
+                }
+              },
               onToggleTimerPause = { activityRepository.toggleTimerPause() },
               onStopTimer = { activityRepository.stopTimer() },
               onStartTimer = { seconds -> activityRepository.startTimer(seconds) },
@@ -316,18 +339,36 @@ class OverlayWindowController(
                   mediaSessionMonitor.toggleFavorite()
                 }
               },
+              onDismissMedia = { activityRepository.dismissMedia() },
+              onRestoreMedia = { activityRepository.restoreMedia() },
               onCallAnswer = {
                 if (!activity.isTestSimulation) {
                   notificationReplyManager.triggerCallAnswer(context, activity.id)
                 }
               },
               onCallToggleMute = {
-                val nowMuted = activityRepository.toggleCallMute()
-                if (!activity.isTestSimulation) {
-                  notificationReplyManager.setSystemMicrophoneMute(context, nowMuted)
+                val targetMuted = !activity.isCallMuted
+                val actualMuted =
+                  if (!activity.isTestSimulation) {
+                    notificationReplyManager.toggleCallMuteAction(context, activity.id, targetMuted)
+                  } else {
+                    targetMuted
+                  }
+                activityRepository.toggleCallMute(actualMuted)
+              },
+              onCallToggleVideo = {
+                if (activity.isTestSimulation) {
+                  activityRepository.toggleCallVideo()
+                } else {
+                  val toggledInPlace =
+                    notificationReplyManager.triggerCallVideoOrOpenApp(context, activity.id)
+                  if (toggledInPlace) {
+                    activityRepository.toggleCallVideo()
+                  } else {
+                    activityRepository.setOverlayExpanded(false)
+                  }
                 }
               },
-              onCallToggleVideo = { activityRepository.toggleCallVideo() },
               onCallDecline = {
                 if (!activity.isTestSimulation) {
                   notificationReplyManager.triggerCallDecline(context, activity.id)
@@ -335,6 +376,7 @@ class OverlayWindowController(
                 activityRepository.dismissCall()
               },
               onDismissCall = { activityRepository.dismissCall() },
+              onRestoreCall = { activityRepository.restoreCall() },
               onDismissCharging = { activityRepository.dismissChargingBanner() },
               onDismissLowBattery = { activityRepository.dismissLowBatteryAlert() },
               onDismissPrayerAlarm = { activityRepository.dismissPrayerAlarm() },
@@ -456,6 +498,7 @@ class OverlayWindowController(
     val baseFlags =
       WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
         WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
     val nextFlags =
       if (focusable) {
@@ -499,6 +542,7 @@ class OverlayWindowController(
   ): WindowManager.LayoutParams {
     val flags =
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
         WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS

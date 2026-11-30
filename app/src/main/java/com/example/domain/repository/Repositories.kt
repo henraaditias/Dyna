@@ -3,6 +3,7 @@ package com.example.domain.repository
 import com.example.domain.model.ActivityState
 import com.example.domain.model.ActivityType
 import com.example.domain.model.AppLanguage
+import com.example.domain.model.AppNotificationMode
 import com.example.domain.model.BatterySnapshot
 import com.example.domain.model.CallSnapshot
 import com.example.domain.model.DashboardThemeMode
@@ -11,7 +12,6 @@ import com.example.domain.model.IslandAppearance
 import com.example.domain.model.IslandThemeColors
 import com.example.domain.model.IslandThemePreset
 import com.example.domain.model.MediaSnapshot
-import com.example.domain.model.NotificationHistoryEntry
 import com.example.domain.model.PermissionSnapshot
 import com.example.domain.model.PrayerName
 import com.example.domain.model.PrayerSchedule
@@ -85,31 +85,15 @@ interface SettingsRepository {
 
   suspend fun setQuickMenuItems(items: List<QuickMenuItem>)
 
+  suspend fun setAppNotificationMode(packageName: String, mode: AppNotificationMode)
+
+  suspend fun resetAppNotificationModes()
+
   suspend fun cacheWeather(weather: WeatherSnapshot)
 
   suspend fun resetAppearance()
 
   suspend fun resetAllSettings()
-}
-
-interface NotificationHistoryRepository {
-  val entries: StateFlow<List<NotificationHistoryEntry>>
-
-  suspend fun recordNotification(
-    packageName: String,
-    appName: String,
-    title: String,
-    body: String,
-    isChat: Boolean,
-  )
-
-  suspend fun deleteEntry(id: String)
-
-  suspend fun clearAll()
-
-  suspend fun purgeIfDayChangedOrRebooted()
-
-  suspend fun onDeviceShutdownOrReboot()
 }
 
 interface ActivityRepository {
@@ -123,6 +107,9 @@ interface ActivityRepository {
   val isLandscape: StateFlow<Boolean>
   val transientExpression: StateFlow<ExpressionState?>
   val batteryState: StateFlow<BatterySnapshot>
+  val interactionTick: StateFlow<Long>
+
+  fun notifyInteraction()
 
   fun toggleOverlayExpanded()
 
@@ -172,6 +159,7 @@ interface ActivityRepository {
     hasMarkReadAction: Boolean = false,
     hasContentIntent: Boolean = false,
     sourcePackageName: String? = null,
+    compactSideOnly: Boolean = false,
   )
 
   fun onNotificationRemoved(key: String)
@@ -180,15 +168,23 @@ interface ActivityRepository {
 
   fun onMediaUpdated(media: MediaSnapshot?)
 
+  fun dismissMedia()
+
+  fun restoreMedia()
+
   fun onCallPosted(call: CallSnapshot, autoExpand: Boolean = true)
 
   fun onCallRemoved(key: String)
 
   fun toggleCallMute(muted: Boolean? = null): Boolean
 
+  fun syncCallMuteFromSystem(muted: Boolean)
+
   fun toggleCallVideo(): Boolean
 
   fun dismissCall()
+
+  fun restoreCall()
 
   fun onBatteryUpdated(snapshot: BatterySnapshot, showChargingBanner: Boolean)
 
@@ -204,7 +200,13 @@ interface ActivityRepository {
 
   fun triggerTestChatNotification(autoCollapseSeconds: Int = 6)
 
+  fun triggerTestMusic()
+
+  fun triggerTestCall()
+
   fun triggerTestCallAndMedia()
+
+  fun triggerTestCharging()
 
   fun toggleSimulatedMediaPlayPause()
 

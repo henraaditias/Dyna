@@ -8,13 +8,13 @@ import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.domain.model.ActivityState
 import com.example.domain.model.AppLanguage
+import com.example.domain.model.AppNotificationMode
 import com.example.domain.model.BatterySnapshot
 import com.example.domain.model.CitySearchResult
 import com.example.domain.model.DashboardThemeMode
 import com.example.domain.model.IslandAppearance
 import com.example.domain.model.IslandThemeColors
 import com.example.domain.model.IslandThemePreset
-import com.example.domain.model.NotificationHistoryEntry
 import com.example.domain.model.PermissionSnapshot
 import com.example.domain.model.PrayerSchedule
 import com.example.domain.model.QuickMenuCategory
@@ -23,7 +23,6 @@ import com.example.domain.model.ShortcutAppItem
 import com.example.domain.model.UserSettings
 import com.example.domain.model.WeatherSnapshot
 import com.example.domain.repository.ActivityRepository
-import com.example.domain.repository.NotificationHistoryRepository
 import com.example.domain.repository.PermissionStateProvider
 import com.example.domain.repository.SettingsRepository
 import com.example.domain.repository.WeatherAndPrayerProvider
@@ -59,7 +58,6 @@ data class DynaUiState(
   val citySearchResults: List<CitySearchResult> = emptyList(),
   val isSearchingCity: Boolean = false,
   val installedApps: List<ShortcutAppItem> = emptyList(),
-  val notificationHistory: List<NotificationHistoryEntry> = emptyList(),
 )
 
 private data class LocalFeatureState(
@@ -81,7 +79,6 @@ private data class OverlayPreviewState(
 class DynaViewModel(
   private val application: Application,
   private val settingsRepository: SettingsRepository,
-  private val notificationHistoryRepository: NotificationHistoryRepository,
   private val activityRepository: ActivityRepository,
   private val permissionStateProvider: PermissionStateProvider,
   private val overlayWindowController: OverlayWindowController,
@@ -148,8 +145,7 @@ class DynaViewModel(
         localFeatureFlow,
         overlayPreviewFlow,
         installedApps,
-        notificationHistoryRepository.entries,
-      ) { base, features, preview, apps, history ->
+      ) { base, features, preview, apps ->
         base.copy(
           weather = features.weather,
           prayerSchedule = features.prayerSchedule,
@@ -162,19 +158,18 @@ class DynaViewModel(
           isDimmed = preview.dimmed,
           quickMenuCategory = preview.quickMenuCategory,
           installedApps = apps,
-          notificationHistory = history,
         )
       }
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = DynaUiState(),
+        initialValue = DynaUiState(permissions = permissionStateProvider.permissions.value),
       )
 
   init {
+    permissionStateProvider.refresh()
     refreshInstalledApps()
     viewModelScope.launch {
-      notificationHistoryRepository.purgeIfDayChangedOrRebooted()
       weatherAndPrayerProvider.refreshWeather(force = false)
       // Automatically turn on overlay when core permissions are already granted on first entry
       permissionStateProvider.refresh()
@@ -189,7 +184,6 @@ class DynaViewModel(
   fun refreshPermissions() {
     permissionStateProvider.refresh()
     viewModelScope.launch {
-      notificationHistoryRepository.purgeIfDayChangedOrRebooted()
       val snapshot = permissionStateProvider.permissions.value
       val currentSettings = settingsRepository.settings.first()
       if (
@@ -346,6 +340,14 @@ class DynaViewModel(
     viewModelScope.launch { settingsRepository.setAutoExpandOnNotification(autoExpand) }
   }
 
+  fun setAppNotificationMode(packageName: String, mode: AppNotificationMode) {
+    viewModelScope.launch { settingsRepository.setAppNotificationMode(packageName, mode) }
+  }
+
+  fun resetAppNotificationModes() {
+    viewModelScope.launch { settingsRepository.resetAppNotificationModes() }
+  }
+
   fun setStartOnBoot(startOnBoot: Boolean) {
     viewModelScope.launch { settingsRepository.setStartOnBoot(startOnBoot) }
   }
@@ -423,14 +425,6 @@ class DynaViewModel(
     viewModelScope.launch { settingsRepository.setShortcutSlot(slotIndex, packageName) }
   }
 
-  fun deleteNotificationHistoryEntry(id: String) {
-    viewModelScope.launch { notificationHistoryRepository.deleteEntry(id) }
-  }
-
-  fun clearNotificationHistory() {
-    viewModelScope.launch { notificationHistoryRepository.clearAll() }
-  }
-
   fun togglePreviewOverlayExpanded() {
     activityRepository.toggleOverlayExpanded()
   }
@@ -449,8 +443,32 @@ class DynaViewModel(
     activityRepository.triggerTestChatNotification(autoSec)
   }
 
+  fun triggerTestMusic() {
+    activityRepository.triggerTestMusic()
+  }
+
+  fun triggerTestCall() {
+    activityRepository.triggerTestCall()
+  }
+
   fun triggerTestCallAndMedia() {
     activityRepository.triggerTestCallAndMedia()
+  }
+
+  fun triggerTestCharging() {
+    activityRepository.triggerTestCharging()
+  }
+
+  fun dismissChargingBanner() {
+    activityRepository.dismissChargingBanner()
+  }
+
+  fun dismissMedia() {
+    activityRepository.dismissMedia()
+  }
+
+  fun restoreMedia() {
+    activityRepository.restoreMedia()
   }
 
   fun toggleSimulatedMediaPlayPause() {
@@ -471,6 +489,10 @@ class DynaViewModel(
 
   fun dismissCall() {
     activityRepository.dismissCall()
+  }
+
+  fun restoreCall() {
+    activityRepository.restoreCall()
   }
 
   fun dismissActiveNotification() {
@@ -571,7 +593,6 @@ class DynaViewModel(
           return DynaViewModel(
             application = container.application,
             settingsRepository = container.settingsRepository,
-            notificationHistoryRepository = container.notificationHistoryRepository,
             activityRepository = container.activityRepository,
             permissionStateProvider = container.permissionStateProvider,
             overlayWindowController = container.overlayWindowController,

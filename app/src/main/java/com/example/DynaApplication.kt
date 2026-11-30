@@ -2,10 +2,8 @@ package com.example
 
 import android.app.Application
 import com.example.data.activities.LiveActivityRepository
-import com.example.data.notifications.LocalNotificationHistoryRepository
 import com.example.data.settings.DataStoreSettingsRepository
 import com.example.domain.repository.ActivityRepository
-import com.example.domain.repository.NotificationHistoryRepository
 import com.example.domain.repository.PermissionStateProvider
 import com.example.domain.repository.SettingsRepository
 import com.example.domain.repository.WeatherAndPrayerProvider
@@ -27,9 +25,6 @@ class AppContainer(val application: Application) {
   private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
   val settingsRepository: SettingsRepository by lazy { DataStoreSettingsRepository(application) }
-  val notificationHistoryRepository: NotificationHistoryRepository by lazy {
-    LocalNotificationHistoryRepository(application)
-  }
   val activityRepository: ActivityRepository by lazy { LiveActivityRepository() }
   val notificationReplyManager: NotificationReplyManager by lazy { NotificationReplyManager() }
   val permissionStateProvider: PermissionStateProvider by lazy {

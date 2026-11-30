@@ -12,10 +12,12 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppLanguage
+import com.example.domain.model.AppNotificationMode
 import com.example.domain.model.DashboardThemeMode
 import com.example.domain.model.ExpressionState
 import com.example.domain.model.IdleDisplayMode
 import com.example.domain.model.IdlePlacement
+import com.example.domain.model.IdleSideInfoType
 import com.example.domain.model.IdleTapAction
 import com.example.domain.model.IslandAppearance
 import com.example.domain.model.IslandThemeColors
@@ -58,11 +60,16 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
     val CUSTOM_ACCENT = longPreferencesKey("custom_accent")
     val CUSTOM_ICON = longPreferencesKey("custom_icon")
     val IDLE_DISPLAY_MODE = stringPreferencesKey("idle_display_mode")
+    val IDLE_SIDE_INFO_TYPE = stringPreferencesKey("idle_side_info_type")
     val IDLE_PLACEMENT = stringPreferencesKey("idle_placement")
     val IDLE_TAP_ACTION = stringPreferencesKey("idle_tap_action")
     val SELECTED_EXPRESSION = stringPreferencesKey("selected_expression")
     val AUTO_DIM_ENABLED = booleanPreferencesKey("auto_dim_enabled")
     val DIMMED_OPACITY = floatPreferencesKey("dimmed_opacity")
+    val PUNCH_HOLE_MODE = booleanPreferencesKey("punch_hole_mode")
+    val PUNCH_HOLE_WIDTH_DP = floatPreferencesKey("punch_hole_width_dp")
+    val HIDDEN_OFFSET_X = floatPreferencesKey("hidden_offset_x")
+    val HIDDEN_OFFSET_Y = floatPreferencesKey("hidden_offset_y")
 
     val CALENDAR_ENABLED = booleanPreferencesKey("calendar_enabled")
     val WEATHER_ENABLED = booleanPreferencesKey("weather_enabled")
@@ -92,6 +99,7 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
     val WEATHER_WIND = floatPreferencesKey("weather_wind_kmh")
     val WEATHER_IS_DAY = booleanPreferencesKey("weather_is_day")
     val WEATHER_UPDATED = longPreferencesKey("weather_updated_ms")
+    val APP_NOTIF_MODES = stringPreferencesKey("app_notif_modes")
   }
 
   override val settings: Flow<UserSettings> =
@@ -154,6 +162,17 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
             ?.distinct()
             ?.takeIf { it.isNotEmpty() }
             ?: defaults.quickMenuItems,
+        appNotificationModes =
+          prefs[Keys.APP_NOTIF_MODES]?.let { raw ->
+            raw.split("|").mapNotNull { entry ->
+              val parts = entry.split(":")
+              if (parts.size == 2) {
+                val pkg = parts[0]
+                val mode = AppNotificationMode.entries.firstOrNull { it.name == parts[1] }
+                if (mode == AppNotificationMode.FULL_SCREEN) pkg to mode else null
+              } else null
+            }.toMap()
+          } ?: emptyMap(),
         cachedWeatherTempC = prefs[Keys.WEATHER_TEMP],
         cachedWeatherCode = prefs[Keys.WEATHER_CODE],
         cachedWeatherCondition = prefs[Keys.WEATHER_COND],
@@ -175,6 +194,9 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
     val idleMode =
       prefs[Keys.IDLE_DISPLAY_MODE]?.let { raw -> IdleDisplayMode.fromPersisted(raw) }
         ?: defaultApp.idleDisplayMode
+    val idleSideInfo =
+      prefs[Keys.IDLE_SIDE_INFO_TYPE]?.let { raw -> IdleSideInfoType.fromPersisted(raw) }
+        ?: defaultApp.idleSideInfoType
     val idlePlacement =
       prefs[Keys.IDLE_PLACEMENT]?.let { name ->
         IdlePlacement.entries.firstOrNull { it.name == name }
@@ -214,11 +236,16 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
           iconArgb = prefs[Keys.CUSTOM_ICON] ?: defaultCustom.iconArgb,
         ),
       idleDisplayMode = idleMode,
+      idleSideInfoType = idleSideInfo,
       idlePlacement = idlePlacement,
       idleTapAction = tapAction,
       selectedExpression = expression,
       autoDimEnabled = prefs[Keys.AUTO_DIM_ENABLED] ?: defaultApp.autoDimEnabled,
       dimmedOpacity = prefs[Keys.DIMMED_OPACITY] ?: defaultApp.dimmedOpacity,
+      punchHoleModeEnabled = prefs[Keys.PUNCH_HOLE_MODE] ?: defaultApp.punchHoleModeEnabled,
+      punchHoleWidthDp = prefs[Keys.PUNCH_HOLE_WIDTH_DP] ?: defaultApp.punchHoleWidthDp,
+      hiddenOffsetX = prefs[Keys.HIDDEN_OFFSET_X] ?: defaultApp.hiddenOffsetX,
+      hiddenOffsetY = prefs[Keys.HIDDEN_OFFSET_Y] ?: defaultApp.hiddenOffsetY,
     )
   }
 
@@ -254,12 +281,21 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
       prefs[Keys.AUTO_COLLAPSE_SECONDS] = updated.autoCollapseSeconds
       prefs[Keys.AUTO_DIM_DELAY_SECONDS] = updated.autoDimDelaySeconds
       prefs[Keys.THEME_PRESET] = updated.themePreset.name
+      prefs[Keys.CUSTOM_BG] = updated.customColors.backgroundArgb
+      prefs[Keys.CUSTOM_FG] = updated.customColors.foregroundArgb
+      prefs[Keys.CUSTOM_ACCENT] = updated.customColors.accentArgb
+      prefs[Keys.CUSTOM_ICON] = updated.customColors.iconArgb
       prefs[Keys.IDLE_DISPLAY_MODE] = updated.idleDisplayMode.name
+      prefs[Keys.IDLE_SIDE_INFO_TYPE] = updated.idleSideInfoType.name
       prefs[Keys.IDLE_PLACEMENT] = updated.idlePlacement.name
       prefs[Keys.IDLE_TAP_ACTION] = updated.idleTapAction.name
       prefs[Keys.SELECTED_EXPRESSION] = updated.selectedExpression.name
       prefs[Keys.AUTO_DIM_ENABLED] = updated.autoDimEnabled
       prefs[Keys.DIMMED_OPACITY] = updated.dimmedOpacity
+      prefs[Keys.PUNCH_HOLE_MODE] = updated.punchHoleModeEnabled
+      prefs[Keys.PUNCH_HOLE_WIDTH_DP] = updated.punchHoleWidthDp
+      prefs[Keys.HIDDEN_OFFSET_X] = updated.hiddenOffsetX
+      prefs[Keys.HIDDEN_OFFSET_Y] = updated.hiddenOffsetY
     }
   }
 
@@ -422,6 +458,31 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
     }
   }
 
+  override suspend fun setAppNotificationMode(packageName: String, mode: AppNotificationMode) {
+    context.dynaDataStore.edit { prefs ->
+      val currentRaw = prefs[Keys.APP_NOTIF_MODES].orEmpty()
+      val map = currentRaw.split("|").mapNotNull { entry ->
+        val parts = entry.split(":")
+        if (parts.size == 2 && parts[1] == AppNotificationMode.FULL_SCREEN.name) {
+          parts[0] to parts[1]
+        } else null
+      }.toMap().toMutableMap()
+
+      if (mode == AppNotificationMode.COMPACT_SIDE) {
+        map.remove(packageName)
+      } else {
+        map[packageName] = mode.name
+      }
+      prefs[Keys.APP_NOTIF_MODES] = map.entries.joinToString("|") { "${it.key}:${it.value}" }
+    }
+  }
+
+  override suspend fun resetAppNotificationModes() {
+    context.dynaDataStore.edit { prefs ->
+      prefs.remove(Keys.APP_NOTIF_MODES)
+    }
+  }
+
   override suspend fun cacheWeather(weather: WeatherSnapshot) {
     context.dynaDataStore.edit { prefs ->
       weather.temperatureC?.let { prefs[Keys.WEATHER_TEMP] = it }
@@ -450,12 +511,22 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
       prefs[Keys.ANIMATION_SPEED] = defaultApp.animationSpeedMultiplier
       prefs[Keys.AUTO_COLLAPSE_SECONDS] = defaultApp.autoCollapseSeconds
       prefs[Keys.AUTO_DIM_DELAY_SECONDS] = defaultApp.autoDimDelaySeconds
+      prefs[Keys.THEME_PRESET] = defaultApp.themePreset.name
+      prefs[Keys.CUSTOM_BG] = defaultApp.customColors.backgroundArgb
+      prefs[Keys.CUSTOM_FG] = defaultApp.customColors.foregroundArgb
+      prefs[Keys.CUSTOM_ACCENT] = defaultApp.customColors.accentArgb
+      prefs[Keys.CUSTOM_ICON] = defaultApp.customColors.iconArgb
       prefs[Keys.IDLE_DISPLAY_MODE] = defaultApp.idleDisplayMode.name
+      prefs[Keys.IDLE_SIDE_INFO_TYPE] = defaultApp.idleSideInfoType.name
       prefs[Keys.IDLE_PLACEMENT] = defaultApp.idlePlacement.name
       prefs[Keys.IDLE_TAP_ACTION] = defaultApp.idleTapAction.name
       prefs[Keys.SELECTED_EXPRESSION] = defaultApp.selectedExpression.name
       prefs[Keys.AUTO_DIM_ENABLED] = defaultApp.autoDimEnabled
       prefs[Keys.DIMMED_OPACITY] = defaultApp.dimmedOpacity
+      prefs[Keys.PUNCH_HOLE_MODE] = defaultApp.punchHoleModeEnabled
+      prefs[Keys.PUNCH_HOLE_WIDTH_DP] = defaultApp.punchHoleWidthDp
+      prefs[Keys.HIDDEN_OFFSET_X] = defaultApp.hiddenOffsetX
+      prefs[Keys.HIDDEN_OFFSET_Y] = defaultApp.hiddenOffsetY
     }
   }
 

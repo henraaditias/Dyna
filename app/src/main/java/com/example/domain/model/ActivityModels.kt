@@ -43,6 +43,7 @@ data class ReplyCapability(
 data class SecondaryActivityBadge(
   val type: ActivityType,
   val label: String,
+  val packageName: String? = null,
 )
 
 data class ActivityAction(
@@ -74,11 +75,19 @@ data class ActivityState(
   val isCallMuted: Boolean = false,
   val isCallVideoActive: Boolean = false,
   val batteryLevel: Int? = null,
+  val isChargingFull: Boolean = false,
+  val chargingPluggedMode: BatteryPluggedMode = BatteryPluggedMode.NONE,
   val mediaArtist: String? = null,
   val mediaIsPlaying: Boolean = false,
+  val mediaDurationMs: Long = 0L,
+  val mediaPositionMs: Long = 0L,
+  val mediaPositionUpdatedAtMs: Long = 0L,
+  val mediaPlaybackSpeed: Float = 1f,
   val mediaAlbumArt: Bitmap? = null,
   val mediaHasFavoriteAction: Boolean = false,
   val mediaIsFavorited: Boolean = false,
+  val hasHiddenMedia: Boolean = false,
+  val hasHiddenCall: Boolean = false,
   val expressionOverride: ExpressionState? = null,
   val secondaryBadge: SecondaryActivityBadge? = null,
   val eventVersion: Long = 0L,

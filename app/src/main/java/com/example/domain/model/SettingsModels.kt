@@ -17,8 +17,10 @@ enum class AppLanguage(val code: String, val label: String) {
 
 enum class IslandThemePreset(val displayName: String) {
   MIDNIGHT("Charcoal"),
-  MINIMAL("Minimal"),
-  AURORA("Contrast"),
+  MINIMAL("Slate"),
+  AURORA("Emerald"),
+  AMBER("Amber"),
+  COBALT("Cobalt"),
   CUSTOM("Custom"),
 }
 
@@ -40,7 +42,7 @@ data class IslandThemeColors(
     get() = contrastRatio() >= 4.5f
 
   companion object {
-    // Strictly soft charcoal and off-white monochrome overlay tokens (no #000000 or #FFFFFF)
+    // Default soft charcoal and off-white monochrome overlay tokens
     val Midnight =
       IslandThemeColors(
         backgroundArgb = 0xFF141416,
@@ -51,18 +53,34 @@ data class IslandThemeColors(
 
     val Minimal =
       IslandThemeColors(
-        backgroundArgb = 0xFF19191C,
-        foregroundArgb = 0xFFF1F1F3,
-        accentArgb = 0xFFD4D4DC,
-        iconArgb = 0xFF9898A2,
+        backgroundArgb = 0xFF1D2027,
+        foregroundArgb = 0xFFF4F5F8,
+        accentArgb = 0xFF93C5FD,
+        iconArgb = 0xFFA1A8B8,
       )
 
     val Aurora =
       IslandThemeColors(
-        backgroundArgb = 0xFF1F1F23,
-        foregroundArgb = 0xFFF4F4F5,
-        accentArgb = 0xFFE4E4E7,
-        iconArgb = 0xFF9898A2,
+        backgroundArgb = 0xFF101C18,
+        foregroundArgb = 0xFFF1F7F4,
+        accentArgb = 0xFF2ECC8B,
+        iconArgb = 0xFF8FB0A2,
+      )
+
+    val Amber =
+      IslandThemeColors(
+        backgroundArgb = 0xFF1C1612,
+        foregroundArgb = 0xFFF7F2ED,
+        accentArgb = 0xFFFFB74D,
+        iconArgb = 0xFFB8A394,
+      )
+
+    val Cobalt =
+      IslandThemeColors(
+        backgroundArgb = 0xFF0F172A,
+        foregroundArgb = 0xFFF1F5F9,
+        accentArgb = 0xFF38BDF8,
+        iconArgb = 0xFF94A3B8,
       )
   }
 }
@@ -85,13 +103,31 @@ data class IslandAppearance(
   val themePreset: IslandThemePreset = IslandThemePreset.MIDNIGHT,
   val customColors: IslandThemeColors = IslandThemeColors.Midnight,
   val idleDisplayMode: IdleDisplayMode = IdleDisplayMode.PILL_LEFT_FACE_INFO,
+  val idleSideInfoType: IdleSideInfoType = IdleSideInfoType.WEATHER,
   val idlePlacement: IdlePlacement = IdlePlacement.FLOATING,
   val idleTapAction: IdleTapAction = IdleTapAction.QUICK_MENU,
   val selectedExpression: ExpressionState = ExpressionState.SMILE,
   val autoDimEnabled: Boolean = true,
   val dimmedOpacity: Float = 0.45f,
+  val punchHoleModeEnabled: Boolean = false,
+  val punchHoleWidthDp: Float = 28f,
+  val hiddenOffsetX: Float = 0f,
+  val hiddenOffsetY: Float = 10f,
 ) {
-  fun resolvedColors(): IslandThemeColors = IslandThemeColors.Midnight
+  fun resolvedColors(): IslandThemeColors =
+    when (themePreset) {
+      IslandThemePreset.MIDNIGHT -> IslandThemeColors.Midnight
+      IslandThemePreset.MINIMAL -> IslandThemeColors.Minimal
+      IslandThemePreset.AURORA -> IslandThemeColors.Aurora
+      IslandThemePreset.AMBER -> IslandThemeColors.Amber
+      IslandThemePreset.COBALT -> IslandThemeColors.Cobalt
+      IslandThemePreset.CUSTOM -> customColors
+    }
+}
+
+enum class AppNotificationMode {
+  COMPACT_SIDE,
+  FULL_SCREEN,
 }
 
 data class UserSettings(
@@ -120,6 +156,7 @@ data class UserSettings(
   val pinnedShortcutPackages: List<String> = emptyList(),
   val shortcutSlots: List<String> = List(SHORTCUT_SLOT_COUNT) { "" },
   val quickMenuItems: List<QuickMenuItem> = QuickMenuItem.defaultItems,
+  val appNotificationModes: Map<String, AppNotificationMode> = emptyMap(),
   val cachedWeatherTempC: Float? = null,
   val cachedWeatherCode: Int? = null,
   val cachedWeatherCondition: String? = null,
@@ -127,6 +164,9 @@ data class UserSettings(
   val cachedWeatherIsDay: Boolean = true,
   val cachedWeatherUpdatedAtMs: Long = 0L,
 ) {
+  fun notificationModeFor(packageName: String?): AppNotificationMode =
+    if (packageName.isNullOrBlank()) AppNotificationMode.COMPACT_SIDE
+    else appNotificationModes[packageName] ?: AppNotificationMode.COMPACT_SIDE
   fun resolvedShortcutSlots(): List<String?> {
     val normalized =
       if (pinnedShortcutPackages.isNotEmpty()) {

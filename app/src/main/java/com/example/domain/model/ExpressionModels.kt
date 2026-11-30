@@ -81,6 +81,26 @@ enum class IdlePlacement(val label: String) {
   FIXED_TOP("Cutout Tetap"),
 }
 
+enum class IdleSideInfoType(val labelId: String, val labelEn: String) {
+  WEATHER("Cuaca", "Weather"),
+  PRAYER("Jadwal Shalat", "Prayer Times"),
+  BATTERY("Baterai", "Battery"),
+  CLOCK_DATE("Jam/Tanggal", "Clock/Date"),
+  NONE("Nonaktif", "Off"),
+  ;
+
+  fun localizedLabel(language: AppLanguage): String =
+    when (language) {
+      AppLanguage.ID -> labelId
+      AppLanguage.EN -> labelEn
+    }
+
+  companion object {
+    fun fromPersisted(raw: String?): IdleSideInfoType =
+      entries.firstOrNull { it.name == raw } ?: WEATHER
+  }
+}
+
 enum class IdleTapAction(val label: String) {
   QUICK_MENU("Menu Utama"),
   PLAY_REACTION("Reaksi Ekspresi"),

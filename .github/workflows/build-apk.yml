@@ -48,6 +48,13 @@ jobs:
         with:
           gradle-version: ${{ steps.gradle_version.outputs.version }}
 
+      - name: Decode shared debug keystore
+        shell: bash
+        run: |
+          if [ -f "debug.keystore.base64" ] && [ ! -f "debug.keystore" ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
       - name: Build debug APK
         run: gradle assembleDebug
 

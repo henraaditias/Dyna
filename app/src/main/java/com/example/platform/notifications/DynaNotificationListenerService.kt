@@ -2,9 +2,14 @@ package com.example.platform.notifications
 
 import android.app.Notification
 import android.content.ComponentName
+import android.content.Context
+import android.media.AudioManager
+import android.media.session.MediaSession
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.example.DynaApplication
+import com.example.domain.model.AppNotificationMode
 import com.example.domain.model.CallSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +26,6 @@ class DynaNotificationListenerService : NotificationListenerService() {
     super.onListenerConnected()
     val container = (application as? DynaApplication)?.container ?: return
     container.permissionStateProvider.refresh()
-    scope.launch { container.notificationHistoryRepository.purgeIfDayChangedOrRebooted() }
     container.mediaSessionMonitor.start(
       ComponentName(this, DynaNotificationListenerService::class.java)
     )
@@ -42,6 +46,28 @@ class DynaNotificationListenerService : NotificationListenerService() {
     if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
     val extras = notification.extras ?: return
+    val container = (application as? DynaApplication)?.container ?: return
+
+    val mediaToken =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        extras.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+      } else {
+        @Suppress("DEPRECATION")
+        extras.getParcelable(Notification.EXTRA_MEDIA_SESSION) as? MediaSession.Token
+      }
+    val isMediaStyle =
+      mediaToken != null ||
+        notification.category == Notification.CATEGORY_TRANSPORT ||
+        extras.getString(Notification.EXTRA_TEMPLATE)?.contains("MediaStyle", ignoreCase = true) == true
+    if (isMediaStyle) {
+      if (mediaToken != null) {
+        container.mediaSessionMonitor.onMediaNotificationToken(mediaToken)
+      } else {
+        container.mediaSessionMonitor.refreshSessions()
+      }
+      return
+    }
+
     val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
     val rawText =
       (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
@@ -59,11 +85,10 @@ class DynaNotificationListenerService : NotificationListenerService() {
         .getOrDefault(sbn.packageName)
 
     val title = rawTitle ?: appName
-    val container = (application as? DynaApplication)?.container ?: return
 
     val isCallNotification =
       notification.category == Notification.CATEGORY_CALL ||
-        (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
           extras.containsKey(Notification.EXTRA_CALL_PERSON))
 
     if (isCallNotification) {
@@ -72,6 +97,9 @@ class DynaNotificationListenerService : NotificationListenerService() {
       val isVideo =
         title.contains("video", ignoreCase = true) ||
           rawText.orEmpty().contains("video", ignoreCase = true)
+      val actionMuted = container.notificationReplyManager.extractCallMuteState(notification)
+      val systemMuted = container.notificationReplyManager.isSystemMicrophoneMuted(this)
+      val initiallyMuted = actionMuted ?: systemMuted
       scope.launch {
         val settings = container.settingsRepository.settings.first()
         if (!settings.callActivityEnabled || !settings.isOverlayEnabled) return@launch
@@ -82,6 +110,7 @@ class DynaNotificationListenerService : NotificationListenerService() {
             callerName = title,
             statusLabel = rawText ?: "Panggilan aktif",
             isVideoCall = isVideo,
+            isMuted = initiallyMuted,
             hasAnswerAction = hasAnswer,
             hasDeclineAction = hasDecline,
           ),
@@ -117,31 +146,23 @@ class DynaNotificationListenerService : NotificationListenerService() {
 
     scope.launch {
       val settings = container.settingsRepository.settings.first()
-      if (!settings.notificationActivityEnabled) return@launch
+      if (!settings.notificationActivityEnabled || !settings.isOverlayEnabled) return@launch
 
-      val bodyForHistory = if (settings.showNotificationPreview) rawText.orEmpty() else ""
-      if ((notification.flags and Notification.FLAG_ONGOING_EVENT) == 0) {
-        container.notificationHistoryRepository.recordNotification(
-          packageName = sbn.packageName,
-          appName = appName,
-          title = title,
-          body = bodyForHistory,
-          isChat = replyCapability != null,
-        )
-      }
-
-      if (!settings.isOverlayEnabled) return@launch
+      val appMode = settings.notificationModeFor(sbn.packageName)
+      val compactSideOnly = appMode == AppNotificationMode.COMPACT_SIDE
+      val autoExpand = !compactSideOnly
 
       container.activityRepository.onNotificationPosted(
         key = sbn.key,
         appName = appName,
         title = title,
         text = if (settings.showNotificationPreview) rawText else null,
-        autoExpand = settings.autoExpandOnNotification,
+        autoExpand = autoExpand,
         replyCapability = replyCapability,
         hasMarkReadAction = hasMarkReadAction,
         hasContentIntent = hasContentIntent,
         sourcePackageName = sbn.packageName,
+        compactSideOnly = compactSideOnly,
       )
     }
   }

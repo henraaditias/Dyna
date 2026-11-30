@@ -26,6 +26,9 @@ class NotificationReplyManager(
   private data class CallActionTargets(
     val answerIntent: PendingIntent?,
     val declineIntent: PendingIntent?,
+    val muteIntent: PendingIntent?,
+    val videoIntent: PendingIntent?,
+    val contentIntent: PendingIntent?,
   )
 
   private data class SentReplyRecord(
@@ -81,11 +84,80 @@ class NotificationReplyManager(
     return sendPendingIntent(context, intent)
   }
 
-  fun setSystemMicrophoneMute(context: Context, muted: Boolean) {
+  fun isSystemMicrophoneMuted(context: Context): Boolean =
     runCatching {
-      val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
-      audioManager?.isMicrophoneMute = muted
+        val audioManager =
+          context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        audioManager?.isMicrophoneMute == true
+      }
+      .getOrDefault(false)
+
+  fun setSystemMicrophoneMute(context: Context, muted: Boolean): Boolean {
+    return runCatching {
+        val audioManager =
+          context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        if (audioManager != null) {
+          audioManager.isMicrophoneMute = muted
+          audioManager.isMicrophoneMute
+        } else {
+          muted
+        }
+      }
+      .getOrDefault(muted)
+  }
+
+  fun toggleCallMuteAction(context: Context, key: String, desiredMuted: Boolean): Boolean {
+    val sentAction = callTargets[key]?.muteIntent?.let { sendPendingIntent(context, it) } ?: false
+    val micMuted = setSystemMicrophoneMute(context, desiredMuted)
+    return if (sentAction) desiredMuted else micMuted
+  }
+
+  fun extractCallMuteState(notification: Notification): Boolean? {
+    val allActions =
+      buildList {
+        notification.actions?.let { addAll(it) }
+        Notification.WearableExtender(notification).actions?.let { addAll(it) }
+      }
+    for (action in allActions) {
+      val titleLower = action.title?.toString()?.lowercase().orEmpty()
+      if (titleLower.isBlank()) continue
+      if (
+        titleLower.contains("unmute") ||
+          titleLower.contains("bunyikan") ||
+          titleLower.contains("aktifkan suara") ||
+          titleLower.contains("aktifkan mic") ||
+          titleLower.contains("aktifkan mikrofon") ||
+          titleLower.contains("nyalakan mic") ||
+          titleLower.contains("nyalakan mikrofon") ||
+          titleLower.contains("suarakan")
+      ) {
+        return true
+      }
+      if (
+        titleLower.contains("mute") ||
+          titleLower.contains("bisu") ||
+          titleLower.contains("senyap") ||
+          titleLower.contains("matikan mic") ||
+          titleLower.contains("matikan mikrofon") ||
+          titleLower.contains("matikan suara")
+      ) {
+        return false
+      }
     }
+    return null
+  }
+
+  fun triggerCallVideoOrOpenApp(context: Context, key: String): Boolean {
+    val target = callTargets[key]
+    val videoIntent = target?.videoIntent
+    if (videoIntent != null && sendPendingIntent(context, videoIntent)) {
+      return true
+    }
+    val fallbackIntent = target?.contentIntent ?: contentIntents[key]
+    if (fallbackIntent != null) {
+      sendPendingIntent(context, fallbackIntent)
+    }
+    return false
   }
 
   fun openContentIntent(context: Context, key: String): Boolean {
@@ -102,6 +174,8 @@ class NotificationReplyManager(
 
     var answer: PendingIntent? = null
     var decline: PendingIntent? = null
+    var mute: PendingIntent? = null
+    var video: PendingIntent? = null
 
     for (action in allActions) {
       val intent = action.actionIntent ?: continue
@@ -119,6 +193,41 @@ class NotificationReplyManager(
           titleLower.contains("tolak") ||
           titleLower.contains("tutup") ||
           titleLower.contains("akhiri") -> if (decline == null) decline = intent
+        titleLower.contains("mute") ||
+          titleLower.contains("unmute") ||
+          titleLower.contains("bisu") ||
+          titleLower.contains("bunyikan") ||
+          titleLower.contains("senyap") ||
+          titleLower.contains("suara") ||
+          titleLower.contains("mikrofon") ||
+          titleLower.contains("mic") -> if (mute == null) mute = intent
+        titleLower.contains("video") ||
+          titleLower.contains("camera") ||
+          titleLower.contains("kamera") -> if (video == null) video = intent
+      }
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val extras = notification.extras
+      if (answer == null) {
+        answer =
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            extras?.getParcelable(Notification.EXTRA_ANSWER_INTENT, PendingIntent::class.java)
+          } else {
+            @Suppress("DEPRECATION")
+            extras?.getParcelable(Notification.EXTRA_ANSWER_INTENT) as? PendingIntent
+          }
+      }
+      if (decline == null) {
+        decline =
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            extras?.getParcelable(Notification.EXTRA_DECLINE_INTENT, PendingIntent::class.java)
+              ?: extras?.getParcelable(Notification.EXTRA_HANG_UP_INTENT, PendingIntent::class.java)
+          } else {
+            @Suppress("DEPRECATION")
+            (extras?.getParcelable(Notification.EXTRA_DECLINE_INTENT) as? PendingIntent)
+              ?: (extras?.getParcelable(Notification.EXTRA_HANG_UP_INTENT) as? PendingIntent)
+          }
       }
     }
 
@@ -129,7 +238,14 @@ class NotificationReplyManager(
       decline = allActions[0].actionIntent
     }
 
-    callTargets[key] = CallActionTargets(answerIntent = answer, declineIntent = decline)
+    callTargets[key] =
+      CallActionTargets(
+        answerIntent = answer,
+        declineIntent = decline,
+        muteIntent = mute,
+        videoIntent = video,
+        contentIntent = notification.contentIntent,
+      )
     return (answer != null) to (decline != null)
   }
 
